@@ -36,7 +36,7 @@
 #X text 80 470 nota x envelope, f 20;
 #X text 80 600 x volume geral, f 20;
 #X text 80 640 saída: esquerda e direita, f 30;
-#X text 20 690 Experimente: troque [osc~] por [phasor~] (som mais brilhante) ou faça a altura depender do sopro anterior. A bola só reconhece um sopro novo 3 segundos depois do anterior (padrão da bola)., f 120;
+#X text 20 690 Experimente: troque [osc~] por [phasor~] (som mais brilhante) ou faça a altura depender do sopro anterior. No padrão da bola ela só reconhece o sopro com ela parada na mão (girar é navegar o globo) e só aceita um sopro novo 3 segundos depois do anterior., f 120;
 #X connect 4 0 5 0;
 #X connect 5 0 6 0;
 #X connect 10 0 11 0;
