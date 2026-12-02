@@ -174,6 +174,98 @@ A bola calcula sozinha para onde o globo virtual aponta e envia o resultado num 
 e, se tudo foi aceito, **já grava na NVS** (comando `0x11`): as configurações feitas
 pela UI sobrevivem a desligar/reiniciar a bola.
 
+## Atualizar o firmware
+
+O bloco **Firmware**, no painel Conexão, mostra a versão instalada na bola e a
+compara com a última versão publicada (as Releases `firmware-v*` do repositório,
+copiadas para este mesmo site). Tudo acontece no navegador: não é preciso
+instalar nada no computador.
+
+- **Pelo Bluetooth** a bola informa a versão ao conectar. Se houver uma versão
+  mais nova, o app pede para conectar pelo cabo USB, porque a gravação só é
+  feita pelo cabo.
+- **Pelo cabo USB** (**Conectar por cabo USB**) o app lê a versão e, se a bola
+  estiver desatualizada (ou com um firmware antigo, sem número de versão),
+  mostra **Atualizar firmware**. Com a bola já atualizada, **Reinstalar a versão
+  atual** fica em **Opções avançadas**. Conectada só pelo cabo, a bola não
+  manda sensores nem configurações: use **Conectar (Bluetooth)** para isso.
+
+Passo a passo:
+
+1. Ligue a gaiaball ao computador com um cabo USB **de dados** (não só de carga).
+2. Clique em **Conectar por cabo USB** e escolha a porta da gaiaball na lista
+   (CP2102 / "USB to UART").
+3. Clique em **Atualizar firmware** e confirme. A janela diz se as suas
+   configurações salvas na bola são mantidas ou se alguma pode voltar ao padrão.
+4. Espere as etapas: baixar, conferir o arquivo, preparar a bola, gravar
+   (com porcentagem) e conferir a gravação. Não desconecte o cabo nem feche a
+   aba: o navegador pergunta antes de fechar.
+5. A bola reinicia e a conexão cai. Clique em **Reconectar por USB** (sem abrir
+   a lista de novo) ou em **Reconectar por Bluetooth**. O app confere a versão e
+   mostra "Pronto! A gaiaball está com o firmware …".
+
+As configurações salvas na bola são mantidas, a não ser quando a nova versão
+muda o formato delas; nesse caso a confirmação avisa antes. Uma gravação
+interrompida (cabo puxado, aba fechada) não estraga a bola: reconecte o cabo e
+clique em **Tentar de novo**. Se a bola não entrar em modo de gravação, segure o
+botão **BOOT** da placa, clique em **Tentar de novo** e solte quando a gravação
+começar.
+
+**Navegadores:** Chrome, Edge ou Opera no computador (Windows, macOS ou Linux).
+Firefox e Safari não têm Web Serial: neles o app avisa e as demais funções
+continuam pelo Bluetooth (o Safari também não tem Web Bluetooth).
+
+**Por sistema:**
+
+- **macOS:** nada a instalar (o driver do CP2102 já vem no sistema).
+- **Windows:** em alguns computadores a bola aparece como dispositivo
+  desconhecido e não entra na lista. Instale o driver
+  [Silicon Labs CP210x](https://www.silabs.com/developer-tools/usb-to-uart-bridge-vcp-drivers)
+  e tente de novo.
+- **Linux:** veja abaixo.
+
+### Linux: liberar a porta USB
+
+O app mostra este mesmo guia, com botões **Copiar**, quando o Linux não deixa o
+navegador abrir a porta.
+
+**A porta aparece na lista, mas não abre** ("O Linux não deu permissão para o
+navegador usar a porta USB"). Resolve-se uma vez só; precisa da senha de
+administrador do computador:
+
+1. Abra o Terminal (no Ubuntu: Ctrl+Alt+T).
+2. Rode o comando abaixo e aperte Enter. Ele pede a sua senha, e nada aparece
+   na tela enquanto você digita:
+
+   ```bash
+   sudo usermod -aG dialout $USER
+   ```
+
+   No Arch Linux e no Manjaro o grupo se chama `uucp`:
+   `sudo usermod -aG uucp $USER`. Se aparecer que você não está no arquivo
+   sudoers, peça a quem administra o computador para rodar o comando.
+3. Salve o que estiver aberto, saia da sessão do Linux (ou reinicie o
+   computador) e entre de novo. Só fechar o navegador não basta.
+4. Abra o Config-App de novo e clique em **Conectar por cabo USB**. Para
+   conferir, rode `groups` no Terminal: a lista deve ter `dialout` (ou `uucp`).
+
+Usa o Chromium instalado pela Central de Aplicativos do Ubuntu (snap)? Rode
+também `sudo snap connect chromium:raw-usb` e abra o Chromium de novo. Se ainda
+assim não funcionar, use o Google Chrome ou o Microsoft Edge.
+
+Já fez tudo isso? Então a porta pode estar em uso por outro programa (monitor
+serial, Arduino IDE, PlatformIO ou outra aba do Config-App). Feche-o e clique em
+**Tentar de novo**.
+
+**Nenhuma gaiaball aparece na lista:**
+
+1. Confira se o cabo USB é de dados, se a gaiaball está ligada e tente outra
+   porta USB do computador.
+2. No Chromium do snap, rode `sudo snap connect chromium:raw-usb` (como acima).
+3. Se a gaiaball aparece e logo some da lista, o programa brltty (usado com
+   displays braille) pode estar tomando a porta. **Se você não usa display
+   braille**, rode `sudo apt remove brltty` e reconecte o cabo.
+
 ## Requisitos
 
 - Chrome ou Edge (Web Bluetooth não existe no Firefox/Safari).

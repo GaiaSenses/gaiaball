@@ -9,6 +9,7 @@ import { applyLabel, populatePlan } from './config-sync.ts';
 import { stripView } from './config-status.ts';
 import type { Co2Levels } from './chart-model.ts';
 import { bleErrorMessage, lockStateFrom } from '../ble/unlock-state.ts';
+import { isFirmwareUpdateActive } from '../firmware/update-session.ts';
 
 type Kind = 'number' | 'range' | 'checkbox' | 'select' | 'text' | 'pin' | 'navref' | 'switch';
 export interface Field {
@@ -1176,6 +1177,8 @@ export function mountConfigPanel(
       const { regs, error } = collectChanged();
       if (error) { say(error); return; }
       if (regs.length === 0) { say('Nenhuma alteração para aplicar.'); return; }
+      // The ball is being flashed or rebooting into new firmware (specs/002, FR-015).
+      if (isFirmwareUpdateActive()) { say('Aguarde o fim da atualização do firmware.'); return; }
       await client.writeConfig(toWireRegs(regs));
       // The firmware cannot signal rejected writes: read back and compare.
       const back = await client.readConfig();

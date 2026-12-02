@@ -659,3 +659,54 @@ legend { color: var(--accent); font-size: 0.82rem; font-weight: 600; padding: 0 
   .mode-box { max-width: none; flex-basis: 100%; order: 3; }
   #topbar { flex-wrap: wrap; }
 }
+
+/* ---- firmware block + update dialog (specs/002-firmware-ota-update) ------------------------ */
+.fw-msg { margin: 0 0 8px; }
+.fw-hint { color: var(--muted); font-size: 0.88rem; margin: 4px 0 8px; }
+.fw-next { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fw-next .fw-hint { flex-basis: 100%; margin-bottom: 0; }
+.fw-next details { flex-basis: 100%; margin-top: 4px; }
+.fw-next summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; margin-bottom: 6px; }
+.fw-note { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 6px 10px; margin: 10px 0; }
+.fw-note p { margin: 0 0 6px; }
+.fw-problem .fail { margin: 8px 0 4px; }
+.fw-guide { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 10px 14px; margin: 8px 0; }
+.fw-guide h4 { margin: 0 0 6px; font-size: 0.95rem; }
+.fw-guide ol { padding-left: 1.3em; margin: 6px 0; }
+.fw-guide li { margin: 6px 0; }
+.fw-guide .note { color: var(--muted); font-size: 0.85rem; margin: 4px 0; }
+.fw-guide .row { margin: 8px 0 0; }
+.fw-block code, .fw-guide code, .fw-dialog code {
+  font-family: 'IBM Plex Mono', monospace;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+button.copy { min-height: 0; padding: 1px 8px; font-size: 0.8rem; }
+
+/* The update dialog: modal over the whole page, so nothing else can be clicked mid-update. */
+.fw-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.fw-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--tip-shadow);
+  padding: 18px 20px;
+}
+.fw-dialog h3 { margin: 0 0 10px; }
+.fw-dialog progress { width: 100%; height: 10px; margin: 4px 0 10px; accent-color: var(--accent); }
+.fw-dialog .row { margin-top: 12px; }

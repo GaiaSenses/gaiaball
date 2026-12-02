@@ -211,7 +211,8 @@ describe('invalid input returns null', () => {
 
 describe('TLV', () => {
   it('registry ids', () => {
-    expect(Object.keys(TLV)).toHaveLength(64);
+    expect(Object.keys(TLV)).toHaveLength(65);
+    expect(TLV.firmwareVersion).toBe(0x38); // read-only, like 0x35/0x37
     expect(TLV.orientationMode).toBe(0x01);
     expect(TLV.imuNotifyHz).toBe(0x02);
     expect(TLV.slerpAmount).toBe(0x03);
