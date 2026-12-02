@@ -8,7 +8,8 @@ describe('demo configuration', () => {
     const regs = demoConfigRegs();
     for (const f of CONFIG_FIELDS) if (FIELD_DEFAULTS.has(f.id)) expect(regs.has(f.id), f.label).toBe(true);
     expect(regs.has(TLV.pin)).toBe(false);
-    expect(imuInUseName(regs.get(TLV.imuDetected)!.getUint8(0), 1)).toBe('ICM-20948');
+    expect(regs.get(TLV.imuChip)!.getUint8(0)).toBe(1); // automático found an ICM-20948 and saved it
+    expect(imuInUseName(regs.get(TLV.imuDetected)!.getUint8(0), 1)).toBe('ICM-20948, detectado automaticamente');
   });
 
   it('remembers what is written', () => {

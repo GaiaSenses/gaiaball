@@ -22,7 +22,7 @@ compositions (Pure Data).
 
 | Component | Part | Bus / pins (ESP32 DevKitC) |
 |---|---|---|
-| Orientation | **GY-ICM20948V2** (ICM-20948 + AK09916; the ball in hand) or **GY-91** (MPU-9250 + AK8963 + BMP280, unused; future units) — chosen in the config-app, default off | I²C — SDA 21, SCL 22, addr 0x68 |
+| Orientation | **GY-ICM20948V2** (ICM-20948 + AK09916; the ball in hand) or **GY-91** (MPU-9250 + AK8963 + BMP280, unused; future units; some boards carry an MPU-6500, with no magnetometer) — detected on the first boot by default ("automatic", then saved), or forced in the config-app | I²C — SDA 21, SCL 22, addr 0x68 |
 | Microphones | 2× INMP441 (stereo, for blow detection) | I²S — WS 25, SCK 26, SD 33 |
 | CO₂ | SC8-CO2-5K ("YYS SC8", NDIR, active 1 Hz stream) | UART1 — RX 16, 9600 8N1, listen-only |
 | Threshold knob | 50 kΩ potentiometer | ADC — GPIO 34 |
@@ -33,7 +33,7 @@ The full netlist cross-check against the KiCAD board design lives in
 
 ## How it works (short version)
 
-- **Orientation.** The selected IMU (ICM-20948 or MPU-9250) is read at the configured rate (10–200 Hz) and fused
+- **Orientation.** The IMU (ICM-20948 or MPU-9250/6500, detected at boot) is read at the configured rate (10–200 Hz) and fused
   on the ESP32 with a **Madgwick filter** (6-axis relative mode; the firmware still has a 9-axis
   magnetometer mode, but the config-app no longer offers it). A gyro-bias tracker adapts only while the
   ball rests, so a stationary globe stays stationary. Mounting calibration and a
@@ -43,7 +43,12 @@ The full netlist cross-check against the KiCAD board design lives in
   *absolute* (a fixed line) or *adaptive* (the level must rise above a slow baseline),
   measuring RMS or peak. Its sensitivity comes from the potentiometer (−60…0 dBFS) or
   from a fixed dBFS value, and it re-arms once the level falls a whole number of dB
-  below the line (TLVs `0x2B`–`0x2E`). A recognized breath sets the **breath bit** (flags
+  below the line (TLVs `0x2B`–`0x2E`). Three discriminators tell a breath from other loud
+  low sound (TLVs `0x3A`–`0x3F`, `0x42`, `0x43`, each with an off value): the **coherence** of
+  the two microphones must be low (turbulence differs at each port, a far sound does not), the
+  sound must last a **minimum duration** (not a knock or a syllable), and the ball must be held
+  **still** (the IMU's net rotation, hand tremor averaged out: artists blow only on a still
+  ball, turning it is navigating). A recognized breath sets the **breath bit** (flags
   bit 4) of the next orientation packet, and a detected blow also triggers a "virtual
   CO₂" pulse that the site turns into a composition. The raw (unfiltered) audio is also
   available as an **opt-in** stream (TLV `0x1F`, off by default), decimated to 2 kHz,

@@ -32,8 +32,9 @@ Toolchain versions are pinned: **ESP32 Arduino core 2.0.17** and **NimBLE-Arduin
 (ICM-20948 + AK09916, or GY-91's MPU-9250 + AK8963) are register-level code in
 `src/services/Icm20948.*` and `src/services/Mpu9250.*` behind one `ImuDriver` interface
 — no external IMU library, no DMP; the fusion runs on the ESP32 (`src/logic/Ahrs.*`,
-host-tested). The driver is picked at boot from TLV `0x34`; a factory-fresh ball leaves
-the IMU off until it is configured.
+host-tested). The driver is picked at boot from TLV `0x34`; a factory-fresh ball is on
+"automatic": on its first boot it probes the bus, finds which of the two chips is fitted
+and saves it as the choice.
 
 ### PlatformIO (recommended)
 
@@ -94,7 +95,7 @@ cross-check lives in [docs/hardware-pinout.md](docs/hardware-pinout.md).
 
 | Function | GPIO | Notes |
 |---|---|---|
-| IMU I2C SDA | 21 | IMU module: GY-ICM20948V2 (ICM-20948 + AK09916) or GY-91 (MPU-9250 + AK8963 + BMP280), 400 kHz, AD0/SDO low (board header U1) |
+| IMU I2C SDA | 21 | IMU module: GY-ICM20948V2 (ICM-20948 + AK09916) or GY-91 (MPU-9250 + AK8963 + BMP280, or an MPU-6500 with no magnetometer on some boards), 400 kHz, AD0/SDO low (board header U1) |
 | IMU I2C SCL | 22 | |
 | I2S WS (LRCLK) | 25 | two INMP441 (L/R), 16 kHz, 32-bit stereo (board M1/M2) |
 | I2S SCK (BCLK) | 26 | |
@@ -156,9 +157,16 @@ config write that lands both LED functions on the same GPIO is rejected atomical
 - USB serial logging is OFF by default (TLV `0x50`); the boot sequence (including the
   I2C identity probe below) always prints, the switch takes over afterwards.
 - The IMU is **either** a `GY-ICM20948V2` module (ICM-20948 + AK09916 mag; the ball in
-  hand) **or** a GY-91 (MPU-9250 + AK8963 mag + BMP280 barometer; future units); the
-  operator picks the chip in the config-app (TLV `0x34`, reboot to apply, default
-  "unconfigured" = IMU off). The drivers are register-level
+  hand) **or** a GY-91 (MPU-9250 + AK8963 mag + BMP280 barometer; future units; some
+  GY-91 boards carry an MPU-6500 instead, which has no magnetometer and so runs Quat6
+  only, under the same selection). By default (TLV `0x34` = 3, "automatic") the ball
+  finds the chip itself at boot: it reads `WHO_AM_I` at `0x75` (MPU family, read-only
+  probe) and then `0xEA` at `0x00` (ICM-20948, after selecting bank 0), and saves the
+  chip found as `0x34` (1 or 2), so the next boots drive it directly. A ball updated
+  from firmware older than NVS schema 11 loads as automatic whatever it had saved, so
+  every ball re-detects once. The config-app can also force one chip, pick automatic
+  again (re-detect at the next boot), or turn the IMU off; any change applies after a
+  reboot. The drivers are register-level
   (`src/services/Icm20948.*`, `src/services/Mpu9250.*`); the fusion is the revised
   Madgwick filter (`src/logic/Ahrs.*`) with acceleration and magnetic rejection, fed by
   a gyro-bias tracker whose rest detector works at any zero-rate offset
@@ -328,7 +336,7 @@ choosing a DLPF index by hand:
 
 | | MPU-9250 (GY-91) | ICM-20948 (GY-ICM20948V2) |
 |---|---|---|
-| Identity | `WHO_AM_I` `0x71` at `0x75` | `WHO_AM_I` `0xEA` at `0x00` (register `0x75` is reserved and reads a meaningless `0x48`) |
+| Identity | `WHO_AM_I` `0x71` at `0x75` (`0x73` MPU-9255; `0x70` MPU-6500, the same chip without the AK8963: Quat6 only) | `WHO_AM_I` `0xEA` at `0x00` (register `0x75` is reserved and reads a meaningless `0x48`) |
 | Register map | flat, one bank | **banked** (4 banks sharing addresses `0x00..0x7E`; `REG_BANK_SEL` `0x7F` is the only register visible in all of them); a read in the wrong bank returns plausible garbage |
 | Rate dividers | one `SMPLRT_DIV`, 1 kHz base | **separate** gyro (8-bit) and accel (12-bit) dividers, 1125 Hz base |
 | DLPF index 1..7 (gyro) | 184 / 92 / 41 / 20 / 10 / 5 / 3600 Hz | 151.8 / 119.5 / 51.2 / 23.9 / 11.6 / 5.7 / 361.4 Hz (accel cut-offs differ slightly; same index is written to both) |
@@ -351,16 +359,20 @@ carries it as milli-g, converted in `makeImuPacket`), gyro full scale selectable
         ├──> [2] breath band-pass: HP then LP, Butterworth 6..48 dB/oct each,
         │          Q = gain at the cutoff (src/logic/FilterCascade.*)
         │          │
-        │     [3] per-block sum of squares + max |sample| (16 kHz, float)
+        │     [3] per-block sum of squares + max |sample| (16 kHz, float),
+        │          and L x R over the lags the mic spacing allows (TLV 0x3B)
         │          │
-        │     [4] AudioLevelWindow: audioWindowMs (50 ms) pooled energy, fresh every block
+        │     [4] AudioLevelWindow: audioWindowMs (50 ms) pooled energy and L/R
+        │          coherence, fresh every block
         │          │
         │          ├──> [5] RMS + peak per channel ──> every ImuPacket (half-dB, u8)
-        │          │                                   and the 5 Hz SensorsPacket
+        │          │        coherence + discriminator status ──> the 5 Hz SensorsPacket
         │          │
         │          └──> [6] breath detector on RMS or peak (TLV 0x2C), threshold in dBFS:
         │                   absolute (every block, either mic over the line) or
         │                   adaptive (every 3rd block, fast EMA vs slow EMA + threshold);
+        │                   [6b] discriminators: coherence below 0x3A, the ball still
+        │                   (0x3D, IMU: net rotation, tremor averaged out), held 0x3C ms;
         │                   re-arm in dB, debounce
         │                   │
         │                   ├──> breath event ──> LED flash + virtual CO2 pulse
@@ -378,6 +390,7 @@ carries it as milli-g, converted in `makeImuPacket`), gyro full scale selectable
 | 4 | Pooled window, `audioWindowMs` (TLV 0x2F, default 50 ms; `src/logic/AudioFeatures.*`) | At 200 Hz a block is 5 ms — shorter than one period of the low end of the breath band (10 ms at 100 Hz) — so a single block measures instantaneous amplitude, not energy, and the value wobbles with the waveform. | An energy window (50 ms by default, 5–200 ms configurable live) that still refreshes every block: a stable number at a fast rate, instead of having to choose. Longer = steadier, slower to rise and fall. |
 | 5 | Envelope on the wire (`audioRmsHalfDb`, `audioPeakHalfDb`) | The envelope used to reach the host at 5 Hz (SensorsPacket) or had to be re-derived in the browser from the decimated stream — a 200 ms-old number, or a wrong one. | The signal the application actually uses as a control arrives at the orientation rate (up to 200 Hz), with the same timestamp, for 4 bytes on a packet that was already being sent. |
 | 6 | Breath detector (`src/logic/BreathDetector.*`), absolute or adaptive (TLV `0x2D`), on RMS or peak (TLV `0x2C`) | A threshold in raw counts means nothing to the person tuning it, and one detector does not fit every room: a fixed line is predictable in a quiet hall but fires constantly in a noisy one, while an adaptive line follows the room but is harder to read. | The threshold is set in dBFS (potentiometer −60…0 dBFS, or TLV `0x2B`) and converted to counts of the chosen metric on the audio task. **Absolute** (default) runs on every 5 ms block and fires when either microphone passes the line, so what the chart shows is what fires. **Adaptive** compares the fast envelope of the louder microphone against a slow envelope (the room's own noise floor) plus the threshold; it runs every 3rd block (15 ms) on purpose: its EMA coefficients (`0x11`/`0x12`) are per update and were tuned against the old 16 ms block, so keeping the cadence keeps the stored alphas meaningful. Both re-arm once the level falls `breathRearmDb` (TLV `0x2E`, default 6 dB) below the line, and debounce (`0x13`) turns one long breath into exactly one event. The state "breath recognized" rides on every ImuPacket as flags bit 4, latched until sent. |
+| 6b | Breath discriminators (v10; `BreathParams`, `StillnessDetector`; TLVs `0x3A`–`0x3F`, `0x42`, `0x43`) | A band-pass and a line answer "was there loud low sound?", not "was it a breath?". Speech close to the ball (its fundamental is in the band, its plosives are puffs of air), the bass of music in the room, knocks, and above all the hands that hold and turn the ball all fire it. | Three cheap tests of *what kind* of sound it is, each with an off value. **Coherence** (`0x3A`, default 0.60): a far sound reaches both microphones as the same wave, a breath is turbulence different at each port, so the fire needs the normalized L·R correlation of the band-passed signals to be below the limit; it is searched over the lags the microphone spacing allows (`0x3B`, 15.4 mm on the board → ±1 sample at 16 kHz), 3 multiplies per sample. Measured in the native tests: independent noise in the default band gives a median coherence of 0.13 and no 50 ms window at or above 0.60 in 20 s; one sound on both microphones stays above 0.99; a 1-sample delay reads 0.64 without the lag search and 0.99 with it. **Duration** (`0x3C`, default 120 ms): the condition must hold without a break, which a knock (tens of ms) and syllables do not; it delays every fire by that much. **Only when still** (`0x3D`, on by default): artists blow only on a ball held still, and turning it is navigating the globe, so nothing fires while the ball moves. The App task feeds every IMU sample (bias-corrected angular-velocity vector, raw accelerometer magnitude) to `StillnessDetector`: moving = the *net* angular speed — the vector averaged with time constant `0x43` (100 ms), so hand tremor (8–12 Hz, back and forth) cancels while a real turn adds up — above `0x3E` (20 °/s), or a raw accelerometer sample more than `0x3F` (300 mg) off 1 g (knocks), held `0x42` (300 ms). Measured: a 10 Hz tremor of 30 °/s peak plus 3 °/s drift reads 5.6 °/s net (8.2 in the first half second) and never counts as moving; a 60 °/s turn is caught in 40 ms and the ball is still again 400 ms after it ends. The SensorsPacket carries the coherence, the net speed and which criterion is holding a breath back. Defaults are estimates, not yet tuned with the ball. |
 | 7 | Decimation to 2 kHz, opt-in (`audioRawStream`) | Streaming 16 kHz audio over BLE would eat the notify budget the orientation stream needs. Streaming even the decimated version *all the time* costs more air time than every other packet put together. | ~4.3 kB/s instead of ~32 kB/s while it is on, and nothing at all while it is off — which is the default, because only the spectrum view needs it. Average-of-8 is the anti-alias filter for that decimation. |
 
 ### CO2 (SC8-CO2-5K)
@@ -496,8 +509,8 @@ persisted only by command `0x11`. Full table with types: [`docs/protocol.md`](do
 | `0x28` | co2EmaAlphaX1000 (1000 = off) | 1000 |
 | `0x29`–`0x2A` | CO2 trigger flag: co2TriggerPpm (400–10000), co2TriggerHystPpm (0–2000) | 1200, 50 |
 | `0x30`–`0x32` | sound LED pin, CO2 LED pin (pins distinct), co2AlertPpm | 2, 4, 2000 |
-| `0x34` | imuChip (0 unconfigured / IMU off, 1 ICM-20948, 2 GY-91 / MPU-9250; reboot to apply) | 0 |
-| `0x35` | imuDetected — **read-only**, first record of every config read; never write it | — |
+| `0x34` | imuChip (0 IMU off, 1 ICM-20948, 2 GY-91: MPU-9250, or MPU-6500 with no magnetometer, 3 automatic: detect at boot and save the chip found; reboot to apply) | 3 |
+| `0x35` | imuDetected — **read-only**, first record of every config read (selection at boot, chip found, chip in use); never write it | — |
 | `0x37` | unlockState — **read-only**, right after `0x35` in every config read: this connection's PIN state (0 locked, 1 unlocked, 2 locked out); never write it | — |
 | `0x36` | magAxisRemap (0–23, applied live; changing it invalidates a `0x1E` calibration) | 8 |
 | `0x40` | bleName (≤16 chars) | `Globo_1` |

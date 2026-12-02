@@ -179,31 +179,38 @@ página.
 No painel **Conexão**, clique em **Conectar**. O Chrome mostra uma lista de aparelhos:
 escolha a sua bola (o nome de fábrica é `Globo_1`, mas pode ter sido trocado) e confirme.
 
-### Passo 5. Só na primeira vez: ligue o sensor de movimento
+### Passo 5. Confira o sensor de movimento
 
-**A bola sai de fábrica com o sensor de movimento (IMU) desligado, de propósito.** O mesmo
-programa da bola serve para dois modelos de sensor, e ele não adivinha qual está dentro da
-sua. Sem esse passo, só chegam ao Pd os dados de CO₂: nada de movimento, microfones, sopro
-ou globo.
+**A bola descobre sozinha qual sensor de movimento (IMU) tem dentro.** O mesmo programa da
+bola serve para dois modelos de sensor. Na primeira vez que a bola liga com este programa
+(nova, ou recém-atualizada), ela procura o sensor, acha o modelo e grava a escolha: o campo
+**IMU** passa a mostrar o modelo encontrado. Não precisa configurar nada: só confira. Sem o
+sensor, só chegam ao Pd os dados de CO₂: nada de movimento, microfones, sopro ou globo.
+
+- O jeito mais fácil é a linha no topo do painel **Configuração**, que deve dizer
+  "Valores lidos da bola às HH:MM:SS · IMU em uso: ICM-20948" (ou "GY-91 (MPU-9250 ou
+  MPU-6500)"). Logo depois da detecção, ela acrescenta ", detectado automaticamente".
+- Em **Configuração → Avançado → Métricas**, a linha **Estado do IMU** deve dizer
+  `ICM-20948 ok` (ou `automático: ICM-20948 ok`, logo depois da detecção).
+
+Se a linha do topo disser **nenhum IMU detectado**, a bola não achou sensor nenhum ao
+ligar: desligue e ligue a bola de novo e, se continuar, confira com quem montou a bola. Se
+disser **desligado**, alguém desligou o sensor na configuração. Para voltar ao automático
+(ou escolher o modelo à mão, se a detecção errar):
 
 1. Ainda no painel **Conexão**, digite o **PIN** e clique em **Desbloquear**. O PIN é uma
    senha de 4 números que protege as configurações da bola; o de fábrica é `1234`. A
    config-app mostra a resposta da bola: **Desbloqueada** (pode seguir) ou **PIN
    incorreto**. O desbloqueio vale até desconectar: se a bola reiniciar, desbloqueie de novo.
 2. No painel **Configuração**, aba **Básico**, campo **IMU** (no grupo *Aquisição*),
-   escolha o modelo do sensor. Na bola atual do projeto é o **ICM-20948**. Na dúvida,
-   pergunte a quem montou a bola.
+   escolha **automático** para a bola procurar de novo (ou o modelo do sensor; na dúvida,
+   pergunte a quem montou a bola).
 3. Clique em **Aplicar**. A config-app envia, confere e grava na bola ("Aplicado,
    verificado e salvo no dispositivo"). Aparece o aviso *"A troca de IMU só vale depois de
    reiniciar a bola."*
 4. Clique em **Reiniciar agora** e confirme. A conexão cai; isso é normal.
-5. Com a bola parada na superfície, clique em **Conectar** de novo.
-6. Para conferir: o jeito mais fácil é a linha no topo do painel **Configuração**, que
-   deve dizer "Valores lidos da bola às HH:MM:SS · IMU em uso: ICM-20948". Em
-   **Configuração → Avançado → Métricas**, a linha **Estado do IMU** deve dizer
-   `ICM-20948 ok`. Se disser `selecionado, não encontrado` (ou a linha do topo mostrar
-   "(não encontrado)"), o modelo escolhido não é o da sua bola: volte ao item 2 e escolha
-   o outro.
+5. Com a bola parada na superfície, clique em **Conectar** de novo e confira a linha do
+   topo outra vez. No automático, a bola grava o modelo que achou.
 
 A escolha fica gravada na bola: você não precisa repetir isto.
 
@@ -334,7 +341,7 @@ você liga a chave **TESTAR DAQUI**, e o apaga quando você desliga a chave ou f
 | `gaia.sensors` | `roll pitch yaw aceX aceY aceZ co2` | lista de 7 | graus, mg, ppm | roll e yaw −180 a 180; pitch −90 a 90; aceleração e CO₂ como nos outros canais (co2 = 0 até o primeiro pacote de CO₂) | 50 | todo pacote de movimento |
 | `gaia.mic.rms` | nível médio de cada microfone | lista de 2: `E D` | dBFS | −120 a 0 | 50 | pacote de movimento, se os microfones funcionam |
 | `gaia.mic.peak` | pico de cada microfone | lista de 2: `E D` | dBFS | −120 a 0 | 50 | pacote de movimento, se os microfones funcionam |
-| `gaia.breath` | sopro reconhecido pela bola | número | — | 0 ou 1 | 50 | todo pacote de movimento; vai a 0 na desconexão |
+| `gaia.breath` | sopro reconhecido pela bola (no padrão, só com ela parada) | número | — | 0 ou 1 | 50 | todo pacote de movimento; vai a 0 na desconexão |
 | `gaia.co2` | CO₂ do ar (ou o valor virtual do sopro) | número | ppm | ar livre perto de 420; 2100 logo depois de um sopro; 600 fixo com o sensor desligado | cerca de 1 | todo pacote de CO₂ |
 | `gaia.co2.trigger` | gatilho de CO₂ | número | — | 0 ou 1 (liga acima de 1200 ppm, desliga em 1150 ou menos) | cerca de 1 | todo pacote de CO₂; vai a 0 na desconexão |
 | `gaia.lat` | latitude do ponto do globo virtual | número | graus | −90 a 90 (sul negativo) | 50 | navegação ligada |
@@ -454,7 +461,7 @@ cai pela metade. Com o microfone saturando, o RMS pode passar um pouco de 0 (at�
 
 **Quando chega.** Junto com cada pacote de movimento (50 vezes por segundo), desde que os
 microfones tenham funcionado ao ligar a bola. Como viajam no pacote de movimento, também
-precisam do sensor de movimento ligado ([seção 4, passo 5](#passo-5-só-na-primeira-vez-ligue-o-sensor-de-movimento)).
+precisam do sensor de movimento funcionando ([seção 4, passo 5](#passo-5-confira-o-sensor-de-movimento)).
 Desligar o "Detector de sopro" na config-app não para esses dois canais.
 
 **Ideia musical.** Um "seguidor de envelope": quanto mais forte o sopro ou a voz perto da
@@ -467,16 +474,43 @@ som.
 própria bola. A sensibilidade vem do botão giratório da bola (de −60 a 0 dBFS) ou de um
 valor fixo escolhido na config-app.
 
-**Valores e tempo.** Vira 1 quando o som passa da linha de sensibilidade e volta a 0 quando
-o som cai um pouco abaixo dela (6 dB, o "Rearme" da config-app). Depois de um sopro, a bola
-só reconhece outro **3 segundos** depois (o "Debounce" da config-app). Chega 50 vezes por
-segundo, repetindo o mesmo valor: para ter um único evento por sopro, use `[change]` e
-`[sel 1]` ([receita 9.5](#95-transformar-o-sopro-num-disparo)). Vai a 0 na desconexão. Se o
+**Quando a bola reconhece um sopro.** Não basta o som ficar forte. No padrão, a bola confere
+quatro coisas ao mesmo tempo:
+
+1. **O som passou da linha de sensibilidade.**
+2. **O som é de sopro, e não de longe.** O sopro é ar batendo direto nos microfones, e cada
+   um "ouve" uma turbulência diferente. Voz, música ou uma batida na mesa chegam aos dois
+   como o mesmo som, e a bola não conta isso como sopro.
+3. **A bola está parada.** Enquanto ela gira, é sacudida ou leva uma batida, nada dispara, e
+   o sopro só vale depois que ela fica parada por 0,3 segundo. Girar a bola é navegar o
+   globo, e as mãos que giram fazem barulho nos microfones. O tremor natural da mão não
+   conta como movimento: segurar a bola parada na mão basta.
+4. **Tudo isso durou pelo menos 120 ms** sem interrupção, para que uma batida ou uma sílaba
+   não virem sopro.
+
+Cada uma das três últimas se desliga na config-app, em **Configuração → Avançado → "Sopro:
+descartar outros sons"** (com o PIN): desmarque **Sopro só com a bola parada** para soprar
+com a bola em movimento; **Coerência máxima entre os microfones** em 1,00 desliga a
+segunda; **Duração mínima do sopro (ms)** em 0 desliga a quarta. Para saber por que um
+sopro não disparou, olhe o cartão **Sopro: descarte** no painel "Sensores em tempo real":
+ele mostra ao vivo "bloqueado: bola em movimento", "bloqueado: som de longe", "acima da
+linha, aguardando" ou "abaixo da linha", e se a bola conta como parada.
+
+**Valores e tempo.** Vira 1 uns **120 ms depois** de o som passar da linha (é a duração
+mínima: todo sopro chega com esse atraso) e volta a 0 quando o som cai um pouco abaixo da
+linha (6 dB, o "Rearme" da config-app). Depois que virou 1, mexer a bola não o derruba: só o
+som o leva de volta a 0. Depois de um sopro, a bola só reconhece outro **3 segundos** depois
+(o "Debounce" da config-app). Chega 50 vezes por segundo, repetindo o mesmo valor: para ter
+um único evento por sopro, use `[change]` e `[sel 1]`
+([receita 9.5](#95-transformar-o-sopro-num-disparo)). Vai a 0 na desconexão. Se o
 **Detector de sopro** estiver desligado na config-app, fica sempre 0.
 
-Cada sopro também dispara o pulso virtual de CO₂ (veja `gaia.co2`).
+Cada sopro reconhecido também dispara o pulso virtual de CO₂ (veja `gaia.co2`). Com a bola
+em movimento, nem um nem outro acontece.
 
-**Ideia musical.** Disparar notas, sons gravados, mudanças de seção (exemplo 2).
+**Ideia musical.** Disparar notas, sons gravados, mudanças de seção (exemplo 2). Como o sopro
+só vale com a bola parada, girar e soprar viram dois gestos separados: girar navega o
+globo, soprar dispara.
 
 #### CO₂: `gaia.co2`
 
@@ -490,8 +524,10 @@ verdade é lento: leva minutos para acompanhar uma mudança no ar.
 
 **Dois valores especiais:**
 
-- **2100 por 10 segundos, logo depois de um sopro: o "pulso virtual".** Como o sensor real é
-  lento demais para um instrumento, a bola "finge" um salto de CO₂ no instante do sopro,
+- **2100 por 10 segundos, logo depois de um sopro: o "pulso virtual".** Vale para os sopros
+  que a bola reconhece, com as mesmas regras de `gaia.breath` (no padrão, só com a bola
+  parada). Como o sensor real é lento demais para um instrumento, a bola "finge" um salto
+  de CO₂ no instante do sopro,
   para a música reagir na hora. É um degrau: do valor real direto para 2100, parado ali por
   10 segundos, e de volta à leitura real. Um sopro durante o pulso não o reinicia. O valor
   e a duração se mudam na config-app (Configuração → CO₂: **Pico virtual (ppm)** e
@@ -759,18 +795,19 @@ conexão. Não faz som.
 
 **O que experimentar.** Incline a bola devagar e veja qual eixo de `gaia.acc` muda;
 descubra qual aponta para cima com a bola parada. Gire a bola e acompanhe `roll`, `pitch`,
-`yaw`, `gaia.lat` e `gaia.lon`. Sopre: o quadrado do sopro acende, e o CO₂ salta para 2100
-por 10 segundos.
+`yaw`, `gaia.lat` e `gaia.lon`. Pare a bola e sopre: o quadrado do sopro acende, e o CO₂
+salta para 2100 por 10 segundos.
 
 ### 10.2 `02-sopro-toca-nota.pd`: o sopro toca uma nota
 
 **O que faz.** Cada sopro toca uma nota (`[osc~]`) com ataque rápido e final suave, feito
 com `[vline~]`. Tem controle de volume e um botão de teste para tocar sem a bola.
 
-**O que experimentar.** Ligue o som (`dsp 1`) e sopre na bola. Arraste o número da nota
-(60 = dó central). Mude os números do envelope `1 10, 0 1500 10` (sobe até 1 em 10 ms e
-desce até 0 em 1500 ms). Lembre: a bola espera 3 segundos entre um sopro e outro. No modo
-demo, um sopro chega a cada 6 segundos.
+**O que experimentar.** Ligue o som (`dsp 1`) e, com a bola parada na mão, sopre nela.
+Arraste o número da nota (60 = dó central). Mude os números do envelope `1 10, 0 1500 10`
+(sobe até 1 em 10 ms e desce até 0 em 1500 ms). Lembre: a bola só reconhece o sopro com ela
+parada e espera 3 segundos entre um sopro e outro. No modo demo, um sopro chega a cada 6
+segundos.
 
 ### 10.3 `03-inclinacao-filtro.pd`: inclinar a bola mexe num filtro
 
@@ -787,10 +824,10 @@ eixo x oscila devagar entre −250 e 250 mg.
 **O que faz.** Três osciladores formam um drone (um som contínuo). `gaia.co2` de 400 a
 2000 ppm vira o volume de 0 a 1, com uma rampa lenta de 2 segundos.
 
-**O que experimentar.** Sopre: o pulso virtual leva o CO₂ a 2100 e o drone sobe ao máximo
-por 10 segundos. Numa sala, o CO₂ real sobe devagar com as pessoas respirando. Ajuste os
-números do `[clip]` e das contas para a sua sala. Se o valor ficar parado em 600, o sensor
-de CO₂ está desligado na config-app.
+**O que experimentar.** Com a bola parada, sopre: o pulso virtual leva o CO₂ a 2100 e o
+drone sobe ao máximo por 10 segundos. Numa sala, o CO₂ real sobe devagar com as pessoas
+respirando. Ajuste os números do `[clip]` e das contas para a sua sala. Se o valor ficar
+parado em 600, o sensor de CO₂ está desligado na config-app.
 
 ### 10.5 `05-globo-altura.pd`: o globo vira música
 
@@ -862,11 +899,12 @@ travou). Quando os pacotes voltam, chega `connected 1` sozinho.
 
 ### Só chegam `gaia.co2` e `gaia.co2.trigger`, e o `rate` fica perto de 2
 
-**O sensor de movimento (IMU) está desligado**, como vem de fábrica. Sem ele, a bola não
-manda movimento, microfones, sopro nem globo; só o CO₂ (uma vez por segundo) e um pacote
-vazio de navegação (uma vez por segundo). Ligue o IMU como no
-[passo 5](#passo-5-só-na-primeira-vez-ligue-o-sensor-de-movimento). Se o **Estado do IMU**
-disser `selecionado, não encontrado`, o modelo escolhido não é o da bola.
+**O sensor de movimento (IMU) não está funcionando**: foi desligado na configuração, ou a
+bola não o encontrou ao ligar. Sem ele, a bola não manda movimento, microfones, sopro nem
+globo; só o CO₂ (uma vez por segundo) e um pacote vazio de navegação (uma vez por
+segundo). Confira o IMU como no [passo 5](#passo-5-confira-o-sensor-de-movimento). Se o
+**Estado do IMU** disser `selecionado, não encontrado`, o modelo escolhido à mão não é o
+da bola: volte ao **automático**.
 
 ### `gaia.lat`, `gaia.lon`, `gaia.speed`, `gaia.bearing` e `gaia.settled` não chegam
 
@@ -886,6 +924,19 @@ painel "Sensores em tempo real" da config-app.
 O **Detector de sopro** está desligado na config-app, ou a sensibilidade está alta demais
 para a sala: gire o botão da bola, ou ajuste o campo de sensibilidade. Lembre também que a
 bola espera 3 segundos entre um sopro e outro.
+
+Se o som passa da linha e mesmo assim nada acontece, olhe o cartão **Sopro: descarte** no
+painel "Sensores em tempo real" da config-app enquanto sopra:
+
+- **"bloqueado: bola em movimento"**: a bola não está parada o bastante. Segure-a parada (o
+  tremor da mão não atrapalha) e espere uns 0,3 segundo depois de girá-la. Para soprar com
+  a bola em movimento, desmarque **Sopro só com a bola parada** (Configuração → Avançado).
+- **"bloqueado: som de longe"**: para a bola, o som chegou igual aos dois microfones, como
+  uma voz ou uma música. Sopre direto nos furos dos microfones, ou suba a **Coerência
+  máxima entre os microfones** (1,00 desliga esse teste).
+- **"acima da linha, aguardando"** e depois nada: o sopro foi curto demais, ou ainda não
+  passaram os 3 segundos desde o sopro anterior. Sopre por mais tempo, ou diminua a
+  **Duração mínima do sopro (ms)** (0 desliga).
 
 ### `gaia.co2` fica em 600 o tempo todo
 

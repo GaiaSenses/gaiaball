@@ -103,7 +103,7 @@ class BleService {
 
   // Read-only imuDetected status (TLV 0x35, see logic/ImuStatus.h), at the start of every
   // config read (logic/StatusRecords.h). The App sets it once after the IMU service starts; before that it reads
-  // as 0 (unconfigured, not found).
+  // as 0 (IMU off, nothing found).
   void setImuStatus(uint8_t status) { imuStatus_.store(status); }
 
   uint8_t connectedCount() const { return connCount_.load(); }
@@ -151,7 +151,7 @@ class BleService {
   // Mirror of one live handle for connIntervalMsX10(), which runs on the App task.
   std::atomic<uint16_t> liveHandle_{0xFFFF};
   std::atomic<uint8_t> connCount_{0};
-  std::atomic<uint8_t> imuStatus_{0};  // imuStatusByte(ImuChip::None, false)
+  std::atomic<uint8_t> imuStatus_{0};  // IMU off, nothing found: until App sets it
   // Bit n set = slot n has notifications enabled on that characteristic.
   std::atomic<uint8_t> subMask_[kNotifyChars] = {{0}, {0}, {0}, {0}};
 };

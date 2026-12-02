@@ -4,8 +4,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "../logic/ImuSelection.h"
 #include "../logic/TlvCodec.h"
 #include "Logger.h"
+
+static_assert(gaia::kConfigSchemaVersion >= gaia::kImuAutoSchema,
+              "save() must stamp a schema in which imuChip 0 means off");
 
 namespace gaia {
 
@@ -16,9 +20,8 @@ constexpr const char *kKeyPin = "pin";
 constexpr const char *kKeyMount = "mount";
 constexpr const char *kKeyVer = "ver";
 constexpr const char *kTag = "cfg";
-// tlvSerialize output: 252 B with the factory name, 261 B worst case (60 serialized
-// registers, incl. the 24-byte magnetometer calibration record and a 16-char name);
-// headroom for new ids.
+// tlvSerialize output (v10, measured): 282 B with the factory name, 291 B with a 16-char
+// name (71 records, incl. the 24-byte magnetometer calibration); headroom for new ids.
 constexpr size_t kTlvBufCap = 384;
 Preferences g_prefs;
 
@@ -54,6 +57,7 @@ bool ConfigStore::begin() {
     g_prefs.getBytes(kKeyTlv, buf, tlvLen);
     const size_t applied = tlvApplyLenient(cfg_, buf, tlvLen);
     const uint8_t storedVer = g_prefs.getUChar(kKeyVer, 0);
+    // Band Q (v9) and IMU choice (v11, any older value loads as auto): see GaiaConfig.h.
     migrateStoredConfig(cfg_, storedVer);
     GB_LOGI(kTag, "loaded from NVS (%u TLV records, schema v%u)", (unsigned)applied, (unsigned)storedVer);
   } else {

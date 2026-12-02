@@ -179,10 +179,11 @@ pasta `Documentos/Pd/externals`, quando o Pd a mostra nessa lista.
 3. **Abra a config-app no Chrome ou no Edge**: <https://gaiasenses.github.io/gaiaball/>. No
    painel **Conexão**, clique em **Conectar** e escolha a sua bola (o nome de fábrica é
    `Globo_1`).
-4. **Só na primeira vez com uma bola nova: ligue o sensor de movimento.** A bola sai de
-   fábrica com ele desligado, e sem ele só chega o CO₂. O passo a passo (com o PIN de
-   fábrica, `1234`) está no
-   [tutorial, passo 5](gaiaball/TUTORIAL.html#passo-5-só-na-primeira-vez-ligue-o-sensor-de-movimento).
+4. **Confira o sensor de movimento.** A bola descobre sozinha qual sensor de movimento tem
+   dentro e grava o modelo: no alto do painel **Configuração** deve aparecer **"IMU em uso:
+   ICM-20948"** (ou GY-91), às vezes seguido de "detectado automaticamente". Sem ele só
+   chega o CO₂. Se aparecer "nenhum IMU detectado" ou "desligado", veja o
+   [tutorial, passo 5](gaiaball/TUTORIAL.html#passo-5-confira-o-sensor-de-movimento).
 5. **Na primeira vez, o Chrome pergunta** se o site pode acessar **Apps neste
    dispositivo**: clique em **Permitir**. É o que deixa a página conversar com o Pd. A
    chave **Enviar ao Pd** da config-app já vem ligada.
@@ -247,8 +248,8 @@ escutando (veja o item anterior), ou a porta é diferente nos dois lados (`[gaia
 foi negada. Clique no ícone à esquerda do endereço → **Configurações do site** → **Apps
 neste dispositivo** → **Permitir**, e recarregue a página.
 
-**Só chega `gaia.co2`.** O sensor de movimento da bola está desligado, como vem de fábrica.
-Veja o item 4 dos [Primeiros passos](#primeiros-passos).
+**Só chega `gaia.co2`.** O sensor de movimento da bola não está funcionando (desligado na
+configuração, ou não encontrado ao ligar). Veja o item 4 dos [Primeiros passos](#primeiros-passos).
 
 **No Linux, o botão Conectar da config-app não mostra nenhum aparelho.** O Chrome às vezes
 traz o Bluetooth para sites desligado no Linux. Abra `chrome://flags`, procure

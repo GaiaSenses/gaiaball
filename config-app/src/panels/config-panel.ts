@@ -70,6 +70,10 @@ export function toDisplay(f: Pick<Field, 'scale' | 'negate'>, wire: number): num
   const v = wire / (f.scale ?? 1);
   return f.negate ? -v : v;
 }
+/** Wire value -> the text of the number box, with the field's decimals. */
+export function toDisplayText(f: Pick<Field, 'scale' | 'negate' | 'decimals'>, wire: number): string {
+  return toDisplay(f, wire).toFixed(f.decimals ?? (f.scale ? Math.round(Math.log10(f.scale)) : 0));
+}
 /** Number typed in the form -> wire value. Never returns -0. */
 export function fromDisplay(f: Pick<Field, 'scale' | 'negate' | 'step'>, shown: number): number {
   // An integer step (rearm, in whole dB) must never put a fraction on the wire.
@@ -104,38 +108,77 @@ export const isPerBall = (f: Field): boolean =>
   f.id === TLV.pin || f.id === TLV.imuChip || f.id === TLV.navRef;
 
 /** Display names of the IMU choices (index = TLV 0x34 value). */
-const IMU_NAMES = ['não configurado', 'ICM-20948', 'GY-91 (MPU-9250)'];
+const IMU_NAMES = ['desligado', 'ICM-20948', 'GY-91 (MPU-9250 ou MPU-6500)', 'automático'];
+/** TLV 0x34 value of "automático", the factory default: the ball probes the bus at boot. */
+const IMU_AUTO = 3;
+/** Chip actually driven since boot, from TLV 0x35 bits 4-5 (0 = none). */
+const chipInUse = (detected: number): number => (detected >> 4) & 0x03;
 
 /**
- * True while a reboot is needed for the IMU choice to take effect. The reference is the chip in
- * force at boot (imuDetected bits 0-1) when known, because after Aplicar the stored value already
- * equals the selection yet the running firmware still drives the old chip; before the first
- * imuDetected it falls back to the value read from the device.
+ * True when `selected` is what the ball runs since boot: the same selection, or, after a boot in
+ * automático, the chip it found (the ball saves that chip as 0x34, so the form reads it back
+ * while 0x35 still says automático).
  */
-export function imuRebootPending(selected: number, readChip: number | undefined, detected: number | undefined): boolean {
-  const ref = detected !== undefined ? detected & 0x03 : readChip;
-  return ref !== undefined && selected !== ref;
+const bootMatches = (selected: number, detected: number): boolean => {
+  const boot = detected & 0x03, chip = chipInUse(detected);
+  return boot === selected || (boot === IMU_AUTO && chip !== 0 && selected === chip);
+};
+
+/**
+ * Chip whose DLPF cut-offs the labels show: the selection, or, in automático, the chip the ball
+ * reports in use (0x35 bits 4-5), unknown (0) until a read brings it.
+ */
+export function dlpfChip(cfg: Map<number, unknown>): number {
+  const sel = Number(cfg.get(TLV.imuChip) ?? 0);
+  if (sel !== IMU_AUTO) return sel;
+  const det = cfg.get(TLV.imuDetected);
+  return typeof det === 'number' ? chipInUse(det) : 0;
 }
 
-/** One-line IMU state from TLV 0x35 (bits 0-1 chip at boot, bit 2 found) and the live selection. */
+/**
+ * True while a reboot is needed for the IMU choice to take effect. The reference is what runs since
+ * boot (imuDetected: the selection, or the chip automático found and saved) when known, because
+ * after Aplicar the stored value already equals the selection yet the running firmware still drives
+ * the old chip; before the first imuDetected it falls back to the value read from the device.
+ */
+export function imuRebootPending(selected: number, readChip: number | undefined, detected: number | undefined): boolean {
+  if (detected !== undefined) return !bootMatches(selected, detected);
+  return readChip !== undefined && selected !== readChip;
+}
+
+/**
+ * One-line IMU state from TLV 0x35 (bits 0-1 selection at boot, bit 2 found, bits 4-5 chip in
+ * use) and the live selection.
+ */
 export function imuStatusText(detected: number | undefined, selected: number): string {
-  if (detected === undefined) return selected === 0 ? 'não configurado' : `${IMU_NAMES[selected] ?? '?'} selecionado`;
-  const boot = detected & 0x03, found = (detected & 0x04) !== 0;
-  if (boot !== selected) return 'trocado, aguardando reinício';
-  if (boot === 0) return 'não configurado';
+  if (detected === undefined) {
+    if (selected === 0 || selected === IMU_AUTO) return IMU_NAMES[selected];
+    return `${IMU_NAMES[selected] ?? '?'} selecionado`;
+  }
+  const boot = detected & 0x03, found = (detected & 0x04) !== 0, chip = chipInUse(detected);
+  if (!bootMatches(selected, detected)) return 'trocado, aguardando reinício';
+  if (boot === 0) return IMU_NAMES[0];
+  if (boot === IMU_AUTO) {
+    if (chip === 0) return 'automático: nenhum IMU encontrado';
+    return found ? `automático: ${IMU_NAMES[chip]} ok` : `automático: ${IMU_NAMES[chip]} encontrado, mas não iniciou`;
+  }
   if (!found) return `${IMU_NAMES[boot]} selecionado, não encontrado`;
   return `${IMU_NAMES[boot]} ok`;
 }
 
 /**
- * Name of the IMU actually running, for the status strip: the chip at boot (imuDetected bits
- * 0-1), with a note when it was not found. Without 0x35 it falls back to what imuStatusText says
- * for the stored selection ("não configurado" when none).
+ * Name of the IMU actually running, for the status strip: the selection at boot (imuDetected
+ * bits 0-1) or, in automático, the chip it found (bits 4-5), with a note when it was not found.
+ * Without 0x35 it falls back to what imuStatusText says for the stored selection.
  */
 export function imuInUseName(detected: number | undefined, selected: number): string {
   if (detected === undefined) return imuStatusText(undefined, selected);
   const boot = detected & 0x03;
   if (boot === 0) return imuStatusText(detected, boot);
+  if (boot === IMU_AUTO) {
+    const chip = chipInUse(detected);
+    return chip === 0 ? 'nenhum IMU detectado' : `${IMU_NAMES[chip]}, detectado automaticamente`;
+  }
   return (detected & 0x04) !== 0 ? IMU_NAMES[boot] : `${IMU_NAMES[boot]} (não encontrado)`;
 }
 
@@ -143,15 +186,16 @@ const isJoystick = (cfg: Map<number, unknown>): boolean => Number(cfg.get(TLV.na
 
 const GROUPS: Group[] = [
   { title: 'Aquisição', fields: [
-    { id: TLV.imuChip, label: 'IMU', kind: 'select', options: [[0, 'não configurado'], [1, 'ICM-20948'], [2, 'GY-91 (MPU-9250)']],
-      info: 'Qual chip de movimento está soldado nesta bola. O mesmo firmware serve aos dois (ICM-20948 ou GY-91/MPU-9250), mas ele não adivinha: a bola sai de fábrica com o IMU DESLIGADO (“não configurado”) de propósito, para que ninguém dependa de um sensor que ninguém escolheu. Trocar o chip só vale depois de REINICIAR a bola (o barramento é inicializado uma vez, no boot). Sem unidade.' },
+    { id: TLV.imuChip, label: 'IMU', kind: 'select',
+      options: [IMU_AUTO, 1, 2, 0].map((i): [number, string] => [i, IMU_NAMES[i]]),
+      info: 'Qual chip de movimento está soldado nesta bola. O mesmo firmware serve aos dois (ICM-20948 ou GY-91). Em “automático”, o padrão de fábrica, a bola descobre sozinha no boot qual dos dois está ligado e grava o chip encontrado: daí em diante este campo mostra o chip, e a linha “IMU em uso” diz que ele foi detectado automaticamente. Escolher “automático” de novo faz a bola detectar outra vez no próximo boot (útil se o sensor for trocado). Ao receber este firmware, toda bola volta ao automático uma vez. Alguns GY-91 vêm com um MPU-6500 no lugar do MPU-9250: o automático reconhece os dois e, se for escolher à mão, escolha GY-91 do mesmo jeito, que ele funciona igual com a orientação de 6 eixos que este app usa. Escolha um chip à mão só se a detecção errar; nesse caso a bola procura apenas aquele chip. “Desligado” deixa a bola sem IMU (sem procurar nada no barramento). Trocar só vale depois de REINICIAR a bola (o barramento é inicializado uma vez, no boot). Sem unidade.' },
     { id: TLV.imuNotifyHz, label: 'Taxa (Hz)', kind: 'number', min: 10, max: 200,
       info: 'Quantas amostras de orientação a bola envia por segundo via BLE; também reconfigura a amostragem da IMU. Unidade: hertz (Hz), de 10 a 200.' },
     { id: TLV.gyroFsSel, label: 'Faixa do giroscópio', kind: 'select',
       options: [[0, '±250 °/s'], [1, '±500 °/s'], [2, '±1000 °/s'], [3, '±2000 °/s']],
       info: 'Fundo de escala do giroscópio. Mais estreito mede mais fino (±250 → 0,0076 °/s por bit; ±2000 → 0,061 °/s) e essa resolução é integrada direto na deriva da orientação. Estreito demais satura: uma bola girada na mão passa fácil de 500 °/s e a fusão precisa reiniciar. O giroscópio não vai no fio, então mudar a faixa não afeta nenhum cliente. Seleção, sem unidade.' },
     { id: TLV.imuDlpfMode, label: 'Filtro anti-serrilhamento (DLPF)', kind: 'select',
-      options: (cfg) => dlpfOptions(Number(cfg.get(TLV.imuChip) ?? 0)),
+      options: (cfg) => dlpfOptions(dlpfChip(cfg)),
       info: 'Passa-baixas interno do IMU (os cortes mostrados dependem do chip escolhido em “IMU”; no ICM-20948 o acelerômetro tem cortes ligeiramente diferentes, e os rótulos são os do giroscópio), aplicado ANTES da decimação para a taxa de saída. A decimação não faz média: o que passar acima da metade da taxa volta dobrado para dentro da banda (aliasing) e depois é indistinguível de movimento real — é assim que vibração entra como tremor lento. “Automático” escolhe o corte mais largo que ainda fica abaixo da metade da taxa (a 50 Hz → 20 Hz no MPU-9250 e 11,6 Hz no ICM-20948, cujos cortes ficam um índice acima do limite e por isso caem um índice mais estreito). O índice 7 (sem filtro útil) não é oferecido. Unidade: hertz (Hz).' },
   ] },
   { title: 'Fusão (AHRS)', fields: [
@@ -240,6 +284,27 @@ const GROUPS: Group[] = [
     { id: TLV.audioRawStream, label: 'Stream de áudio cru (2 kHz)', kind: 'checkbox',
       info: 'Envia o áudio mono decimado a 2 kHz para desenhar o espectro no painel Sensores. Ligue só para ajustar os cortes do passa-banda: enquanto está ligado ele consome ~4,3 kB/s e ~45 ms de tempo de ar por segundo — mais que todos os outros pacotes somados. O RMS e o pico não dependem dele (vêm medidos do firmware em cada pacote de orientação). Liga/desliga, sem unidade.' },
   ] },
+  { title: 'Sopro: descartar outros sons', fields: [
+    { id: TLV.breathCoherenceMaxX100, label: 'Coerência máxima entre os microfones', kind: 'number', min: 0, max: 100,
+      scale: 100, step: 0.05, decimals: 2, offValue: 100, onDefault: 60,
+      info: 'Separa o sopro do som que vem de longe. Voz, música ou uma batida na mesa chegam aos dois microfones como a mesma onda, então os dois sinais (depois do passa-banda) ficam quase iguais: coerência perto de 1. O sopro é turbulência na entrada de cada microfone, diferente em cada um: coerência perto de 0. O sopro só dispara enquanto a coerência estiver ABAIXO deste valor. O painel Sensores mostra a coerência ao vivo, com este limite marcado. Com ruído independente nos dois lados, a coerência medida em janelas de 50 ms fica perto de 0,13 e quase nunca passa de 0,60. 1,00 desliga. Adimensional, de 0,00 a 1,00 (0,60 por padrão).' },
+    { id: TLV.micSpacingMmX10, label: 'Distância entre os microfones (mm)', kind: 'number', min: 1, max: 2000,
+      scale: 10, step: 0.1, decimals: 1,
+      info: 'Distância de centro a centro entre os dois microfones. Define quanto um som pode chegar atrasado de um microfone ao outro (distância ÷ 343 m/s) e, por isso, os atrasos que a coerência procura. Na placa atual (KiCAD, M1 e M2) são 15,4 mm: 45 µs, menos de uma amostra a 16 kHz. Mude só se os microfones mudarem de lugar. Unidade: milímetros (mm), de 0,1 a 200,0.' },
+    { id: TLV.breathMinDurationMs, label: 'Duração mínima do sopro (ms)', kind: 'number', min: 0, max: 2000, step: 10,
+      offValue: 0, onDefault: 120,
+      info: 'O som precisa ficar acima da linha (e não coerente) sem interrupção por este tempo para o sopro disparar. A fala tem pausas entre as sílabas e uma batida acaba em dezenas de milissegundos; o sopro é contínuo. Todo sopro reconhecido passa a chegar este tempo mais tarde. 0 desliga. Unidade: milissegundos (ms), de 0 a 2000 (120 por padrão).' },
+    { id: TLV.breathStillOnly, label: 'Sopro só com a bola parada', kind: 'checkbox',
+      info: 'O sopro só é reconhecido com a bola parada na mão: girar a bola é navegar o globo, e as mãos que giram fazem barulho grave (dedos sobre a casca e sobre os furos dos microfones, atrito, batidas). O tremor natural da mão não conta como movimento (veja “Parada: média do giro”). Enquanto a bola se move nada dispara, e o sopro só vale depois que ela fica parada pelo “Parada: tempo mínimo”. O painel Sensores mostra ao vivo a rotação da bola e se ela conta como parada. Liga/desliga, sem unidade.' },
+    { id: TLV.stillMaxDps, label: 'Parada: rotação máxima (°/s)', kind: 'number', min: 1, max: 2000,
+      info: 'Rotação LÍQUIDA (o tremor da mão já descontado) acima da qual a bola conta como em movimento. Parada na mão, com tremor, a rotação líquida fica perto de 5 °/s; um giro deliberado passa de 30. 20 é o mesmo valor em que o globo começa a se mover no modo Espelho. Unidade: graus por segundo (°/s), de 1 a 2000.' },
+    { id: TLV.stillMaxAccelMg, label: 'Parada: aceleração máxima (mg)', kind: 'number', min: 10, max: 4000,
+      info: 'Quanto a aceleração pode se afastar de 1 g (a gravidade, que o acelerômetro lê em repouso em qualquer posição) com a bola ainda contando como parada: pega batidas e sacudidas. Usa a leitura crua, amostra por amostra, antes dos filtros da aceleração publicada. Unidade: miligravidade (mg), de 10 a 4000.' },
+    { id: TLV.stillHoldMs, label: 'Parada: tempo mínimo (ms)', kind: 'number', min: 0, max: 5000, step: 10,
+      info: 'Quanto tempo a bola precisa ficar parada, depois do último giro ou batida, para um sopro poder disparar. Evita que o fim de um gesto conte como “parada”. Unidade: milissegundos (ms), de 0 a 5000.' },
+    { id: TLV.stillWindowMs, label: 'Parada: média do giro (ms)', kind: 'number', min: 10, max: 1000, step: 10,
+      info: 'Constante de tempo da média da velocidade de rotação (como vetor), que é o que separa o tremor do giro. A mão treme a 8–12 Hz, para lá e para cá, e essa média cancela o tremor (com 100 ms, um tremor de 10 Hz fica ~6 vezes menor), enquanto um giro de verdade se soma. Maior = tolera mais tremor, demora mais para perceber um giro (com 100 ms, um giro de 60 °/s é percebido em ~40 ms). Unidade: milissegundos (ms), de 10 a 1000.' },
+  ] },
   { title: 'CO₂', fields: [
     { id: TLV.co2Enabled, label: 'Sensor de CO₂ (SC8)', kind: 'checkbox',
       info: 'Liga a leitura do sensor SC8 na UART (o firmware apenas escuta — nunca transmite, pois qualquer consulta emudece o sensor). Desligado, a bola manda 600 ppm no lugar da leitura e os campos do sensor ficam inativos; o pulso virtual do sopro e o gatilho continuam valendo. Liga/desliga, sem unidade.' },
@@ -310,7 +375,10 @@ export const GOVERNORS: ReadonlyMap<number, readonly number[]> = new Map([
   [TLV.audioEnabled, [
     TLV.breathDetector, TLV.potControlsThreshold, TLV.breathMetric, TLV.breathThresholdNegDbX100,
     TLV.breathRearmDb, TLV.debounceMs, TLV.audioFastAlphaX1000, TLV.audioSlowAlphaX1000,
+    TLV.breathCoherenceMaxX100, TLV.micSpacingMmX10, TLV.breathMinDurationMs, TLV.breathStillOnly,
+    TLV.stillMaxDps, TLV.stillMaxAccelMg, TLV.stillHoldMs, TLV.stillWindowMs,
   ]],
+  [TLV.breathStillOnly, [TLV.stillMaxDps, TLV.stillMaxAccelMg, TLV.stillHoldMs, TLV.stillWindowMs]],
   [TLV.audioBpfEnabled, [
     TLV.audioHpHz, TLV.audioHpSlopeDbOct, TLV.audioHpQX100, TLV.audioLpHz, TLV.audioLpSlopeDbOct, TLV.audioLpQX100,
   ]],
@@ -354,6 +422,22 @@ export interface Co2Source {
   /** Calls `fn` now and on every change of the two fields (typed, read from the ball, preset, default). */
   subscribe(fn: (c: Co2Levels) => void): void;
 }
+/** The breath discriminators as the form shows them, for the Sopro card. */
+export interface BreathForm {
+  /** Coherence limit 0..1, or null when off (1,00) or empty. */
+  coherenceLimit: number | null;
+  /** "Sopro só com a bola parada"; null when not set. */
+  stillOnly: boolean | null;
+  /** Net angular speed above which the ball moves, deg/s; null when empty. */
+  maxDps: number | null;
+}
+export interface BreathSource {
+  current(): BreathForm;
+  /** Calls `fn` now and on every change of those fields (typed, read from the ball, preset, default). */
+  subscribe(fn: (b: BreathForm) => void): void;
+}
+/** Registers whose edits change the Sopro card's marks. */
+const BREATH_FORM_IDS: ReadonlySet<number> = new Set([TLV.breathCoherenceMaxX100, TLV.breathStillOnly, TLV.stillMaxDps]);
 /** The breath metric as the form shows it (true = peak, false = RMS, null = not set). */
 export interface MetricSource {
   current(): boolean | null;
@@ -390,7 +474,7 @@ const tierOf = (f: Field): Tier => (BASIC_IDS.has(f.id) ? 'basico' : 'avancado')
  * on purpose — it is write-only, and showing one would suggest it had been read.
  */
 export const FIELD_DEFAULTS: ReadonlyMap<number, number | string> = new Map<number, number | string>([
-  [TLV.imuChip, 0],
+  [TLV.imuChip, IMU_AUTO],
   [TLV.imuNotifyHz, 50],
   [TLV.gyroFsSel, 2],
   [TLV.imuDlpfMode, 0],
@@ -425,6 +509,14 @@ export const FIELD_DEFAULTS: ReadonlyMap<number, number | string> = new Map<numb
   [TLV.audioLpSlopeDbOct, DEFAULT_SLOPE_DB_OCT],
   [TLV.audioRawStream, 0],
   [TLV.audioWindowMs, 50],
+  [TLV.breathCoherenceMaxX100, 60],
+  [TLV.micSpacingMmX10, 154],
+  [TLV.breathMinDurationMs, 120],
+  [TLV.breathStillOnly, 1],
+  [TLV.stillMaxDps, 20],
+  [TLV.stillMaxAccelMg, 300],
+  [TLV.stillHoldMs, 300],
+  [TLV.stillWindowMs, 100],
   [TLV.co2Enabled, 1],
   [TLV.co2StaleTimeoutMs, 5000],
   [TLV.virtualPeakPpm, 2100],
@@ -536,7 +628,7 @@ export function mountConfigPanel(
   root: HTMLElement, client: GaiaballClient, store: PresetStore = new PresetStore(),
   /** demo: no real link, but the form behaves as connected (main.ts fakes the device). */
   opts: { demo?: boolean } = {},
-): { advancedSections: HTMLElement; band: BandSource; co2: Co2Source; metric: MetricSource } {
+): { advancedSections: HTMLElement; band: BandSource; co2: Co2Source; metric: MetricSource; breath: BreathSource } {
   root.innerHTML = `
     <h2>Configuração</h2>
     <div data-el="strip" role="status"></div>
@@ -790,15 +882,20 @@ export function mountConfigPanel(
       if (BAND_IDS.has(id)) emitBand();
       if (CO2_IDS.has(id)) emitCo2();
       if (id === TLV.breathMetric) emitMetric();
+      if (BREATH_FORM_IDS.has(id)) emitBreath();
       refreshDescribe();
       refreshForm();
     });
     if (BAND_IDS.has(id)) el.addEventListener('input', () => emitBand());
     if (CO2_IDS.has(id)) el.addEventListener('input', () => emitCo2());
+    if (BREATH_FORM_IDS.has(id)) el.addEventListener('input', () => emitBreath());
   }
   navLon.addEventListener('input', () => { dirty.add(TLV.navRef); refreshForm(); });
   navLon.addEventListener('change', () => refreshForm());
-  for (const [id, tg] of toggles) tg.addEventListener('change', () => { dirty.add(id); refreshForm(); applyEnabled(); });
+  for (const [id, tg] of toggles) tg.addEventListener('change', () => {
+    dirty.add(id); refreshForm(); applyEnabled();
+    if (BREATH_FORM_IDS.has(id)) emitBreath();
+  });
 
   const getValue = (f: Field): number | string | null => {
     const el = inputs.get(f.id)!;
@@ -822,8 +919,10 @@ export function mountConfigPanel(
       const on = Number(v) !== f.offValue;
       setToggleValue(toggles.get(f.id)!, on);
       el.closest('.cfg-field')?.classList.toggle('filter-off', !on);
-      // Keep a sensible value visible while off, so turning the filter back on works.
-      el.value = String(on ? v : (f.onDefault ?? f.min ?? 0));
+      // Keep a sensible value visible while off, so turning the filter back on works. A scaled
+      // field (the coherence limit, x100) shows it in display units, like any other number.
+      const shown = on ? Number(v) : (f.onDefault ?? f.min ?? 0);
+      el.value = f.scale || f.negate ? toDisplayText(f, shown) : String(shown);
       return;
     }
     if (f.kind === 'checkbox') {
@@ -837,7 +936,7 @@ export function mountConfigPanel(
       el.value = ref ? ref.lat.toFixed(6) : '';
       navLon.value = ref ? ref.lon.toFixed(6) : '';
     }
-    else if (f.scale || f.negate) el.value = toDisplay(f, Number(v)).toFixed(f.decimals ?? (f.scale ? Math.round(Math.log10(f.scale)) : 0));
+    else if (f.scale || f.negate) el.value = toDisplayText(f, Number(v));
     else el.value = String(v);
   };
   /** Shows or hides rows whose `visible` depends on the form (joystick sensitivity follows navMode). */
@@ -850,6 +949,7 @@ export function mountConfigPanel(
     emitBand();
     emitCo2();
     emitMetric();
+    emitBreath();
     refreshDescribe();
     refreshPotBox();
     refreshMarkers();
@@ -913,6 +1013,19 @@ export function mountConfigPanel(
     const c = formCo2();
     for (const fn of co2Listeners) fn(c);
   };
+  /** The discriminators as the form shows them, for the marks on the Sopro card. */
+  const formBreath = (): BreathForm => {
+    const num = (id: number): number | null => { const v = getValue(byId(id)); return typeof v === 'number' ? v : null; };
+    const coh = num(TLV.breathCoherenceMaxX100);
+    const still = num(TLV.breathStillOnly);
+    return { coherenceLimit: coh !== null && coh < 100 ? coh / 100 : null, stillOnly: still === null ? null : still !== 0, maxDps: num(TLV.stillMaxDps) };
+  };
+  const breathListeners = new Set<(b: BreathForm) => void>();
+  const emitBreath = (): void => {
+    if (breathListeners.size === 0) return;
+    const b = formBreath();
+    for (const fn of breathListeners) fn(b);
+  };
   /** RMS/Pico switch as the form shows it, for the threshold line in the charts. */
   const formMetric = (): boolean | null => {
     const v = getValue(byId(TLV.breathMetric));
@@ -943,9 +1056,12 @@ export function mountConfigPanel(
     refreshPotBox();
   });
   /** Live form values by register id, for fields whose options depend on other fields. */
+  /** TLV 0x35 from the last read; has no Field because populate only keeps registers that do. */
+  let imuDetected: number | undefined;
   const formView = (): Map<number, unknown> => {
     const m = new Map<number, unknown>();
     for (const f of FIELDS) m.set(f.id, getValue(f));
+    m.set(TLV.imuDetected, imuDetected); // not a Field: lets automático label the DLPF of the chip found
     return m;
   };
   /** Relabel selects whose options are a function of the form (DLPF follows imuChip), keeping the value. */
@@ -959,8 +1075,6 @@ export function mountConfigPanel(
       el.value = keep;
     }
   };
-  /** TLV 0x35 from the last read; has no Field because populate only keeps registers that do. */
-  let imuDetected: number | undefined;
   const imuBanner = q('[data-el=imu-reboot]');
   const refreshImuBanner = (): void => {
     const sel = getValue(byId(TLV.imuChip));
@@ -1367,6 +1481,10 @@ export function mountConfigPanel(
     metric: {
       current: formMetric,
       subscribe: (fn: (peak: boolean | null) => void): void => { metricListeners.add(fn); fn(formMetric()); },
+    },
+    breath: {
+      current: formBreath,
+      subscribe: (fn: (b: BreathForm) => void): void => { breathListeners.add(fn); fn(formBreath()); },
     },
   };
 }
