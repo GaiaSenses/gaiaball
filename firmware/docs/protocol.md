@@ -543,6 +543,7 @@ TLV register and are persisted under their own NVS keys.
 | 0x34 | u8 | 3 | imuChip — which IMU is fitted: 0 = off (the bus is never probed), 1 = ICM-20948, 2 = GY-91 (MPU-9250, or the MPU-6500 some GY-91 boards carry: no magnetometer, so Quat6 only), 3 = automatic (the factory default: at boot the MPU family is probed first, read-only `WHO_AM_I` at `0x75`, then the ICM-20948, `0xEA` at `0x00` in bank 0). A manual choice probes only that chip. Range 0–3. Persisted in NVS; **takes effect after a reboot** (the driver is chosen once, at boot). A value 0 saved before NVS schema 9 meant "unconfigured" and loads as 3 |
 | 0x35 | u8 | — | imuDetected — **READ-ONLY.** Sent by the firmware at the start of every config read; **absent from NVS**. Bits 0–1 = the `imuChip` value in force *at boot* (3 = automatic); bit 2 (`0x04`) = the sensor was actually found and set up; bit 3 (`0x08`) = its magnetometer answered (clear in Quat9 means the fusion is running 6-axis); bits 4–5 = the chip actually driven (1 = ICM-20948, 2 = GY-91; 0 = none came up), which is how automatic reports what it found. A config write that contains `0x35` fails as a whole, so a client must never include it. Comparing bits 0–1 with `0x34` tells "switched, reboot pending" apart from "sensor missing" |
 | 0x37 | u8 | — | unlockState — **READ-ONLY.** Sent by the firmware at the start of every config read, right after `0x35` and before the registers (so it is in the first chunk of a long read, which the firmware builds for the reading connection; the later blob reads come from a value shared by every central); **absent from NVS**. The PIN state of the connection that is reading: 0 = locked (no PIN yet, or a wrong one, which also re-locks), 1 = unlocked (`0x20` accepted), 2 = locked out (5 wrong PINs; refused until 30 s after the last one). A config write that contains `0x37` fails as a whole. Read it right after `0x20` to confirm the PIN. Clients must find records by id, never by position |
+| 0x38 | char[5–31] | — | firmwareVersion — **READ-ONLY.** The firmware's semver version in ASCII (e.g. `1.0.3`; local builds `1.0.0-dev`), sent at the **end** of every config read, after the registers: unlike `0x35`/`0x37` it is the same for every connection, so it may sit in a later chunk of a long read. **Absent from NVS**. A config read without it comes from firmware older than this record. A config write that contains `0x38` fails as a whole. The Config-App compares it with the latest `firmware-v*` release (see [Version query](#version-query-usb-serial) for the same value over USB) |
 | 0x36 | u8 | 8 | magAxisRemap — mapping of the magnetometer axes onto the accel/gyro frame, 0–23 (index into a fixed table; default 8 = `+Y +X -Z`, i.e. out.x=+in.y, out.y=+in.x, out.z=-in.z). Applied live. The firmware publishes calibration-capture samples already remapped, so **changing it invalidates an existing 0x1E calibration** (remap first, calibrate after). Order: permutation groups lexicographic (XYZ, XZY, YXZ, YZX, ZXY, ZYX), then the four sign patterns whose product equals the permutation's parity, from `+++` with `+` before `-`, leftmost axis slowest; authority `Gaiaball/src/logic/MagAxisRemap.cpp` |
 | 0x40 | char[≤16] | "Globo_1" | bleName |
 | 0x41 | char[4] | "1234" | pin (write-only: never serialized/readable) |
@@ -563,9 +564,11 @@ The magnetometer calibration (0x1E) is the only multi-value register: writes mus
 exactly 24 bytes, and a record whose soft-iron **diagonal** contains a zero is rejected
 (it would silently zero the magnetometer and make Quat9 unusable).
 
-A full config read is now ~252 bytes (246 of serialized registers plus the read-only
-`0x35` and `0x37`, 3 bytes each), so a central that cannot do a long attribute read
-will truncate it; Web Bluetooth and NimBLE handle this transparently.
+A full config read is now ~259 bytes with a release version: the read-only `0x35` and
+`0x37` (3 bytes each), 246 bytes of serialized registers, then `0x38` (2 + 5–31 bytes).
+That is 294 bytes at most, with a 16-character BLE name and a 31-byte version, in a
+384-byte buffer. A central that cannot do a long attribute read will truncate it; Web
+Bluetooth and NimBLE handle this transparently.
 
 The two LED pins (0x30, 0x31) are additionally validated **as a set**: a write
 whose resulting configuration puts both LED functions on the same GPIO is rejected
@@ -577,8 +580,8 @@ replaced by the dBFS threshold 0x2B — this is the TLV id, not the command opco
 0x24 (was virtualDelayMs: the virtual CO2 pulse now starts on the breath itself, so the
 Co2Packet with the peak leaves on the same App loop).
 Like any unknown id, a write that contains one of them is rejected whole, and the lenient
-NVS load skips it. `0x35` and `0x37` are read-only status registers, not configuration: they
-have no NVS key and no write path.
+NVS load skips it. `0x35`, `0x37` and `0x38` are read-only status records, not configuration:
+they have no NVS key and no write path.
 
 Two more cross-field rules apply to the **resulting** state of a write, exactly like
 `audioLpHz > audioHpHz`: `navStopDegS` (0x67) < `navStartDegS` (0x66), and
@@ -587,6 +590,27 @@ inverted or equal is rejected whole, so changing one half of a pair alone must r
 stored value of the other. `navRef` (0x62) must be exactly 8 bytes with both coordinates
 inside their range. All navigation registers are persisted by `0x11` like the rest; a
 config loaded from NVS that breaks a pair falls back to that pair's defaults.
+
+## Version query (USB serial)
+
+The firmware version can also be read over the USB cable, with no BLE connection. The
+Config-App uses this before a firmware update (specs/002-firmware-ota-update).
+
+- Port: the CP2102 USB-UART, **115200 8N1**. The same port carries the serial log.
+- Request: the line `GB?VER` ended by `\n` or `\r\n`. Other lines are ignored silently;
+  a line longer than 32 bytes is dropped whole.
+- Reply: `\r\nGB VER <version> PROTO <n>\r\n`, for example
+  `\r\nGB VER 1.0.3 PROTO 1\r\n`. `<version>` is the same string as TLV `0x38` and `<n>`
+  is the packet protocol version (`kProtocolVersion`). The leading CRLF starts the reply
+  on a fresh line even when a log line was being printed.
+- Always on: it does not depend on `serialLogEnabled` (`0x50`) and needs no PIN.
+- The same line is also printed once at boot, right after `Serial.begin`.
+- The App task reads at most 64 bytes per loop pass, so a flood on the port cannot starve
+  the sensors.
+
+A client reads lines and matches `^GB VER (\S{5,31}) PROTO (\d+)$`, ignoring log lines.
+Firmware older than this query never answers; after 4 s the Config-App reports the version
+as unknown.
 
 ## CO2 sensor protocol (UART1, 9600 8N1, listen-only)
 

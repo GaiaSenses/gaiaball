@@ -25,7 +25,7 @@
 7. [Navegação do globo](#navegacao)
 8. [Escrevendo na bola: comandos, PIN e configuração](#escrita)
    - [Comandos](#comandos) · [Âncora (`0x17`)](#ancora) · [PIN](#pin) · [Configuração TLV](#tlv) ·
-     [Tabela completa de registradores](#tabela-tlv)
+     [Tabela completa de registradores](#tabela-tlv) · [Versão pelo cabo USB](#versao-usb)
 9. [Passo a passo para escrever um cliente](#passo-a-passo)
 10. [Exemplos completos](#exemplos): [JavaScript](#exemplo-js) · [Python](#exemplo-python) ·
     [C portátil](#exemplo-c)
@@ -890,8 +890,9 @@ Toda a configuração da bola é uma lista de **registradores**. Cada registrado
 Uma leitura ou escrita é simplesmente vários registros colados um atrás do outro.
 
 **Ler** (sem PIN) devolve **todos** os registradores, mais os registros somente-leitura
-`0x35` e `0x37`, que vêm **primeiro**: cerca de 252 bytes com o nome de fábrica (procure
-cada registro pelo id, nunca pela posição). Isso é mais que um MTU, mas o Web Bluetooth, o
+`0x35` e `0x37`, que vêm **primeiro**, e o `0x38` (versão do firmware), que vem **por
+último**: cerca de 259 bytes com o nome de fábrica (procure cada registro pelo id, nunca
+pela posição). Isso é mais que um MTU, mas o Web Bluetooth, o
 bleak e o NimBLE buscam a leitura longa em pedaços sozinhos. Um trecho da
 leitura de fábrica:
 
@@ -922,7 +923,8 @@ qualquer ordem. Exemplos (conferidos com o código de validação do firmware co
 nada**):
 
 1. Todo `id` precisa existir na tabela. Um id desconhecido derruba a escrita inteira; isso
-   inclui o `0x35` e o `0x37`, que são só de leitura: **nunca** os inclua numa escrita.
+   inclui o `0x35`, o `0x37` e o `0x38`, que são só de leitura: **nunca** os inclua numa
+   escrita.
 2. O `len` precisa bater com o tipo: 1 para u8, 2 para u16, 4 para u32, 24 para `0x1E`, 8
    para `0x62`, 4 para o PIN, 1 a 16 para o nome. Um registro cortado no fim também derruba
    tudo.
@@ -974,6 +976,7 @@ e [`GaiaConfig.h`](https://github.com/GaiaSenses/gaiaball/blob/main/firmware/Gai
 | `0x34` | `imuChip` | u8 | 0–3 | 3 | Qual IMU está montado: 0 desligado (a bola nem procura), 1 ICM-20948, 2 GY-91 (MPU-9250, ou o MPU-6500 que alguns GY-91 trazem: sem magnetômetro, só Quat6), 3 automático (o padrão de fábrica: a bola descobre o chip no boot). Escolhido um chip à mão, a bola procura só ele. Vale depois de reiniciar |
 | `0x35` | `imuDetected` | u8 | **só leitura** | — | Bits 0–1: o `imuChip` em vigor no boot (3 = automático); bit 2 (`0x04`): sensor encontrado; bit 3 (`0x08`): magnetômetro respondeu; bits 4–5: o chip em uso (1 ICM-20948, 2 GY-91, 0 nenhum), que é como o automático diz o que achou |
 | `0x37` | `unlockState` | u8 | **só leitura** | — | O PIN da conexão que está lendo: 0 travada, 1 destravada, 2 bloqueada por 30 s (5 PINs errados). Leia logo depois do `0x20` para confirmar o PIN |
+| `0x38` | `firmwareVersion` | texto, 5–31 bytes | **só leitura** | — | A versão do firmware (ex.: `1.0.3`; build local `1.0.0-dev`). Vem no **fim** da leitura, depois dos registradores. Firmware antigo não manda: aí a versão é desconhecida. A mesma versão sai pelo cabo USB (veja [Versão pelo cabo USB](#versao-usb)) |
 | `0x36` | `magAxisRemap` | u8 | 0–23 | 8 | Remapeamento dos eixos do magnetômetro (8 = `+Y +X −Z`); mudar invalida a calibração `0x1E` |
 
 **Áudio e potenciômetro**
@@ -1049,6 +1052,28 @@ O comando `0x11` grava essa mesma serialização TLV na memória. Ao ligar, a bo
 **com tolerância**: ids desconhecidos e valores inválidos são pulados, e um par cruzado
 quebrado volta ao padrão. Assim uma configuração salva por uma versão do firmware sobrevive à
 seguinte.
+
+---
+
+<a id="versao-usb"></a>
+
+## Versão pelo cabo USB
+
+Também dá para saber a versão do firmware pelo cabo USB, sem Bluetooth. O Config-App usa
+isso antes de atualizar o firmware.
+
+- Porta: o conversor USB-serial CP2102, **115200 8N1**, a mesma do log.
+- Pergunta: a linha `GB?VER`, terminada em `\n` ou `\r\n`. Outras linhas são ignoradas.
+  Linhas com mais de 32 bytes são descartadas inteiras.
+- Resposta: `\r\nGB VER <versão> PROTO <n>\r\n`, por exemplo
+  `\r\nGB VER 1.0.3 PROTO 1\r\n`. A versão é a mesma do registro `0x38`, e `<n>` é a
+  versão do protocolo dos pacotes.
+- Funciona sempre: não depende do `serialLogEnabled` (`0x50`) nem de PIN. A mesma linha
+  também sai uma vez quando a bola liga.
+
+Para ler, procure linhas que casem com `^GB VER (\S{5,31}) PROTO (\d+)$` e ignore as
+linhas de log. Firmware antigo não responde: depois de 4 s o Config-App mostra a versão
+como desconhecida.
 
 ---
 

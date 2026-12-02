@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <esp_system.h>
 
+#include "FirmwareVersion.h"
 #include "logic/AnchorCommand.h"
 #include "logic/ImuStatus.h"
 #include "logic/PacketCodec.h"
@@ -38,6 +39,9 @@ inline bool elapsed(uint32_t nowMs, uint32_t sinceMs, uint32_t periodMs) {
 
 void App::begin() {
   Serial.begin(115200);
+  // The version line, once at boot and outside the Logger, so it shows whatever the log setting
+  // (0x50). The Config-App asks for the same line with "GB?VER" (handleSerialInput).
+  sendVersionReply();
   Logger::begin(LogLevel::Info);
   GB_LOGI(kTag, "Gaiaball v2 booting");
 
@@ -101,6 +105,23 @@ void App::taskEntry(void *arg) {
   vTaskDelete(nullptr);
 }
 
+// USB serial version query (contracts/firmware-version-channels.md). At most 64 bytes per loop
+// pass, so a flood on the port cannot starve the sensor loop.
+void App::handleSerialInput() {
+  for (int i = 0; i < 64 && Serial.available() > 0; i++) {
+    const int c = Serial.read();
+    if (c < 0) break;
+    if (serialCmd_.feed(static_cast<uint8_t>(c)) == SerialCommand::Version) sendVersionReply();
+  }
+}
+
+void App::sendVersionReply() {
+  char line[64];
+  const size_t n = formatVersionReply(line, sizeof(line), kFirmwareVersion, kProtocolVersion);
+  // One write, so the line is never split by another task's output.
+  if (n > 0) Serial.write(reinterpret_cast<const uint8_t *>(line), n);
+}
+
 void App::taskLoop() {
   diag_.watchTask();
   const uint32_t startMs = millis();
@@ -118,6 +139,7 @@ void App::taskLoop() {
 
     const uint32_t nowMs = millis();
     applyConfigIfDirty();
+    handleSerialInput();
 
     if (peakPending_.exchange(false)) {
       peakMs_ = lastPeakMs_.load();
