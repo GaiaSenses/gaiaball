@@ -1,0 +1,206 @@
+name: firmware
+
+# Tests and builds the ESP32 firmware on every pull request that touches firmware/, and publishes
+# a GitHub Release "firmware-vX.Y.Z" for every merge to main that changes what goes into the
+# binary (specs/002-firmware-ota-update, contracts/release-workflow.md).
+#
+# - PATCH goes up by one per release; MAJOR.MINOR comes from firmware/VERSION (edited by hand).
+# - Releases are never marked Latest (that stays on the Pd package) and tags are never moved.
+# - After a release, the Pages deploy is started so the Config-App serves the new firmware from
+#   its own origin (firmware/latest/).
+on:
+  pull_request:
+    paths: ['firmware/**', '.github/workflows/firmware.yml']
+  push:
+    branches: [main]
+    # Only what goes into the binary. A later "!" pattern excludes, so docs never publish.
+    paths:
+      - 'firmware/Gaiaball/**'
+      - 'firmware/platformio.ini'
+      - 'firmware/VERSION'
+      - 'firmware/scripts/version.py'
+      - '!firmware/**/*.md'
+  workflow_dispatch:
+
+# Pushes to main share one queue, so build + release of consecutive merges never overlap and two
+# merges never compute the same version. queue: max keeps up to 100 pending runs instead of
+# replacing the pending one (cancel-in-progress must stay unset). PR runs queue per ref.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'firmware-release' || format('firmware-{0}', github.ref) }}
+  queue: max
+
+permissions:
+  contents: read
+
+env:
+  PLATFORMIO_VERSION: 6.2.0
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-${{ hashFiles('firmware/platformio.ini') }}
+
+      - run: pip install "platformio==$PLATFORMIO_VERSION"
+
+      - name: Native unit tests
+        run: pio test -e native
+
+      - name: Release script tests
+        run: python3 -m unittest discover -s scripts -v
+
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version comes from the existing firmware-v* tags
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-${{ hashFiles('firmware/platformio.ini') }}
+
+      - run: pip install "platformio==$PLATFORMIO_VERSION"
+
+      - name: Compute the version
+        id: version
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          args=(--version-file VERSION)
+          if [ -n "$PR" ]; then args+=(--pr "$PR"); fi
+          V=$(git tag --list 'firmware-v*' | python3 scripts/next_version.py "${args[@]}")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "gaiaball firmware version: $V"
+
+      - name: Build
+        env:
+          GAIABALL_FW_VERSION: ${{ steps.version.outputs.version }}
+        run: pio run -e esp32dev
+
+      - name: Download the previous release's manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=$(gh release list --limit 100 --json tagName,isDraft,isPrerelease,publishedAt \
+            --jq '[.[] | select((.tagName | startswith("firmware-v")) and (.isDraft | not) and (.isPrerelease | not))]
+                  | sort_by(.publishedAt) | last | .tagName // ""')
+          if [ -z "$TAG" ]; then
+            echo "no firmware release yet: this build starts the settings line"
+          else
+            gh release download "$TAG" -p manifest.json -D ../prev
+            echo "previous release: $TAG"
+          fi
+
+      - name: Manifest and checksums
+        env:
+          V: ${{ steps.version.outputs.version }}
+          RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          args=(--build-dir .pio/build/esp32dev --boot-app0 "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+                --version "$V" --commit "$GITHUB_SHA" --out ../dist/firmware
+                --config-store Gaiaball/src/services/ConfigStore.h)
+          if [ -f ../prev/manifest.json ]; then args+=(--prev-manifest ../prev/manifest.json); fi
+          if [ "$RELEASE" = true ]; then args+=(--release); fi
+          python3 scripts/make_manifest.py "${args[@]}"
+          cat ../dist/firmware/manifest.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-dist
+          path: dist/firmware/
+          if-no-files-found: error
+
+  release:
+    needs: [test, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tag + release
+      actions: write # start the Pages deploy
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      V: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware-dist
+          path: dist/firmware
+
+      - name: Tag
+        run: |
+          TAG="firmware-v$V"
+          git fetch --tags --force origin
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            # Never move a tag. The only accepted case is a re-run of this job after the tag was
+            # pushed but the release was not created: same commit, no release yet.
+            if [ "$(git rev-list -n 1 "$TAG")" = "$GITHUB_SHA" ] && ! gh release view "$TAG" >/dev/null 2>&1; then
+              echo "$TAG already points at $GITHUB_SHA and has no release: reusing it"
+            else
+              echo "::error::$TAG already exists; tags are never moved or reused"
+              exit 1
+            fi
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+
+      - name: Release notes
+        run: |
+          TAG="firmware-v$V"
+          PREV=$(git tag --list 'firmware-v*' --sort=-v:refname \
+                 | grep -E '^firmware-v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | head -n 1 || true)
+          {
+            echo "Firmware **$V** for the gaiaball (ESP32), built from $GITHUB_SHA."
+            echo
+            echo "Install it from the Config-App (https://gaiasenses.github.io/gaiaball/): connect the"
+            echo "gaiaball by USB and click **Atualizar firmware**. \`SHA256SUMS.txt\` lists the checksums."
+            echo
+            if [ -n "$PREV" ]; then
+              echo "## Changes under firmware/ since $PREV"
+              echo
+              git log --format='- %s (%h)' "$PREV..$GITHUB_SHA" -- firmware/
+            else
+              echo "## Changes under firmware/"
+              echo
+              git log --format='- %s (%h)' "$GITHUB_SHA" -- firmware/
+            fi
+          } > notes.md
+          cat notes.md
+
+      - name: Release
+        run: |
+          gh release create "firmware-v$V" dist/firmware/* \
+            --title "Firmware $V" --notes-file notes.md --latest=false --verify-tag
+
+      - name: Refresh the Config-App's firmware mirror
+        # A GITHUB_TOKEN push does not start other workflows; workflow_dispatch is the exception.
+        run: gh workflow run config-app-pages.yml --ref main

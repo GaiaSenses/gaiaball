@@ -10,6 +10,7 @@
 #include "logic/StillnessDetector.h"
 #include "logic/NavEngine.h"
 #include "logic/NotifyThrottle.h"
+#include "logic/SerialCommand.h"
 #include "logic/VirtualCo2Pulse.h"
 #include "services/AudioService.h"
 #include "services/BleService.h"
@@ -60,6 +61,8 @@ class App {
   // it.
   void applySnapshot(const GaiaConfig &cfg);
   void applyConfigIfDirty();
+  void handleSerialInput();  // App task: answers "GB?VER" on the USB serial port
+  void sendVersionReply();   // one "GB VER <v> PROTO <n>" line, bypassing the Logger
   // Virtual pulse peak while active; otherwise the real reading (co2Enabled=1) or
   // the legacy fallback 600 (co2Enabled=0).
   uint16_t reportedCo2Ppm(uint32_t nowMs);
@@ -99,6 +102,7 @@ class App {
   VirtualCo2Pulse virtualPulse_;  // pure logic; triggered/consumed only here
   Co2Trigger co2Trigger_;         // pure logic; drives the Co2Packet trigger flag
   NavEngine nav_;                 // pure logic; fed by updateNav(), configured in applySnapshot
+  SerialCommandParser serialCmd_; // "GB?VER" on the USB serial port (handleSerialInput)
   uint8_t imuNotifyHz_ = 0;
   uint16_t co2AlertPpm_ = 2000;
   bool co2Enabled_ = true;

@@ -1,11 +1,18 @@
 // @vitest-environment happy-dom
 // The real panel mounted in a DOM: markers, Aplicar (n), keep-edits vs explicit read, presets.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountConfigPanel, type BreathForm } from './config-panel';
 import { PresetStore } from '../presets/preset-store';
 import { demoConfigRegs, demoWrite } from '../demo-config';
 import { TLV, type TlvWrite } from '../protocol/tlv';
 import type { GaiaballClient } from '../ble/gaiaball-client';
+
+/** Whether a firmware update session is active (specs/002, FR-015), per test. */
+const fwUpdate = vi.hoisted(() => ({ active: false }));
+vi.mock('../firmware/update-session', async (orig) => ({
+  ...(await orig<typeof import('../firmware/update-session')>()),
+  isFirmwareUpdateActive: () => fwUpdate.active,
+}));
 
 class FakeClient extends EventTarget {
   connected = false;
@@ -189,6 +196,33 @@ describe('Aplicar on a locked ball (TLV 0x37)', () => {
     q('[data-act=apply]').click();
     await new Promise((r) => setTimeout(r, 0));
     expect(msg()).toMatch(/^A bola não respondeu pelo Bluetooth/);
+  });
+});
+
+describe('Aplicar during a firmware update (FR-015)', () => {
+  const msg = (): string => q('[data-el=msg]').textContent!;
+  afterEach(() => {
+    fwUpdate.active = false;
+  });
+
+  it('writes nothing and asks to wait while the ball is being updated', async () => {
+    client.status(true);
+    client.config();
+    type(HZ, '77');
+    let writes = 0;
+    client.writeConfig = async () => {
+      writes++;
+    };
+    fwUpdate.active = true;
+    q('[data-act=apply]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(writes).toBe(0);
+    expect(msg()).toBe('Aguarde o fim da atualização do firmware.');
+
+    fwUpdate.active = false;
+    q('[data-act=apply]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(writes).toBe(1);
   });
 });
 

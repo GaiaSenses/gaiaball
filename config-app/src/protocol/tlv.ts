@@ -63,6 +63,7 @@ export const TLV = {
   imuChip: 0x34, // 0 = off, 1 = ICM-20948, 2 = GY-91 (MPU-9250, or MPU-6500: no mag), 3 = automatic (default: detect at boot, then save the chip found); takes effect after a reboot
   imuDetected: 0x35, // READ-ONLY (never write it: the whole write fails). bits 0-1 = selection at boot, bit 2 = sensor found, bits 4-5 = chip in use
   unlockState: 0x37, // READ-ONLY, like 0x35: 0 locked / 1 unlocked / 2 locked out (5 wrong PINs, 30 s), for the READING connection
+  firmwareVersion: 0x44, // READ-ONLY, like 0x35 (not 0x38: that is audioHpSlopeDbOct): ASCII semver (5-31 bytes) after the registers; absent = older firmware
   magAxisRemap: 0x36, // 0..23, index into the fixed table of magnetometer axis mappings (default 8 = +Y +X -Z)
   // 0x33 is reserved (was statusLedPin; removed with the legacy LED command).
   bleName: 0x40,
@@ -221,6 +222,23 @@ export function decodeTlv(dv: DataView): Map<number, DataView> {
     if (o + 2 + len > dv.byteLength) break;
     out.set(id, new DataView(dv.buffer, dv.byteOffset + o + 2, len));
     o += 2 + len;
+  }
+  return out;
+}
+
+/**
+ * The firmware version from a config read (TLV 0x44), as text: "1.0.3", "1.0.0-dev"... Null when
+ * the record is absent (firmware older than it) or is not printable ASCII. The text is not
+ * validated as semver here: compareVersions() reports an unparseable one as unknown.
+ */
+export function decodeFirmwareVersion(map: Map<number, DataView>): string | null {
+  const dv = map.get(TLV.firmwareVersion);
+  if (!dv || dv.byteLength === 0) return null;
+  let out = '';
+  for (let i = 0; i < dv.byteLength; i++) {
+    const c = dv.getUint8(i);
+    if (c < 0x21 || c > 0x7e) return null;
+    out += String.fromCharCode(c);
   }
   return out;
 }

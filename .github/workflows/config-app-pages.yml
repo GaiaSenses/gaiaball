@@ -45,6 +45,26 @@ jobs:
         env:
           PAGES_BASE: /gaiaball/
 
+      # Serves the latest firmware release from this origin (firmware/latest/): GitHub's release
+      # asset host sends no CORS headers, so the browser cannot download the parts from there.
+      - name: Mirror the latest firmware release
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=$(gh release list --limit 100 --json tagName,isDraft,isPrerelease,publishedAt \
+            --jq '[.[] | select((.tagName | startswith("firmware-v")) and (.isDraft | not) and (.isPrerelease | not))]
+                  | sort_by(.publishedAt) | last | .tagName // ""')
+          if [ -z "$TAG" ]; then
+            echo "no firmware release yet"
+          else
+            mkdir -p config-app/dist/firmware/latest
+            gh release download "$TAG" -p 'manifest.json' -p '*.bin' -D config-app/dist/firmware/latest
+            python3 firmware/scripts/make_manifest.py --validate config-app/dist/firmware/latest/manifest.json
+            echo "mirrored $TAG"
+          fi
+
       - uses: actions/configure-pages@v6
 
       - uses: actions/upload-pages-artifact@v5

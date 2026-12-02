@@ -786,6 +786,69 @@ void test_0x37_never_appears_in_serialized_config(void) {
   }
 }
 
+// --- firmwareVersion (0x44): read-only, same for every connection, after the registers --------
+
+void test_version_record_layout(void) {
+  uint8_t buf[16] = {0};
+  TEST_ASSERT_EQUAL_UINT32(7, writeVersionRecord(buf, sizeof(buf), "1.0.3"));
+  const uint8_t want[] = {0x44, 5, '1', '.', '0', '.', '3'};
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(want, buf, sizeof(want));
+  TEST_ASSERT_EQUAL_UINT8(0x44, kTlvFirmwareVersion);
+}
+
+void test_version_id_is_not_a_config_register(void) {
+  // The version is a read-only status record: its id must never name a register, or a
+  // client would read a register's bytes as the version (0x38 is the high-pass slope).
+  GaiaConfig c;
+  const uint8_t asRegister[] = {kTlvFirmwareVersion, 1, 12};
+  TEST_ASSERT_FALSE(tlvApply(c, asRegister, sizeof(asRegister)));
+  uint8_t buf[384];
+  const size_t n = tlvSerialize(c, buf, sizeof(buf));
+  TEST_ASSERT_GREATER_THAN_UINT32(0, n);
+  for (size_t i = 0; i < n;) {
+    TEST_ASSERT_NOT_EQUAL(kTlvFirmwareVersion, buf[i]);
+    i += 2u + buf[i + 1];
+  }
+}
+
+void test_version_record_needs_room(void) {
+  uint8_t buf[8];
+  memset(buf, 0xAA, sizeof(buf));
+  TEST_ASSERT_EQUAL_UINT32(0, writeVersionRecord(buf, 6, "1.0.3"));  // needs 7
+  for (uint8_t b : buf) TEST_ASSERT_EQUAL_UINT8(0xAA, b);
+  TEST_ASSERT_EQUAL_UINT32(7, writeVersionRecord(buf, 7, "1.0.3"));
+}
+
+void test_version_record_rejects_bad_strings(void) {
+  uint8_t buf[64] = {0};
+  TEST_ASSERT_EQUAL_UINT32(0, writeVersionRecord(buf, sizeof(buf), nullptr));
+  TEST_ASSERT_EQUAL_UINT32(0, writeVersionRecord(buf, sizeof(buf), "1.0"));  // under 5 chars
+  TEST_ASSERT_EQUAL_UINT32(0, writeVersionRecord(buf, sizeof(buf), "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaa"));  // 32
+  TEST_ASSERT_EQUAL_UINT32(33, writeVersionRecord(buf, sizeof(buf), "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaa"));  // 31
+}
+
+void test_0x44_is_rejected_on_write(void) {
+  GaiaConfig c;
+  const uint8_t buf[] = {0x44, 5, '1', '.', '0', '.', '3'};
+  TEST_ASSERT_FALSE(tlvApply(c, buf, sizeof(buf)));
+  // ...and it poisons the whole write, valid records included.
+  const uint8_t mixed[] = {0x02, 1, 100, 0x44, 5, '1', '.', '0', '.', '3'};
+  TEST_ASSERT_FALSE(tlvApply(c, mixed, sizeof(mixed)));
+  TEST_ASSERT_EQUAL_UINT8(50, c.imuNotifyHz);
+}
+
+void test_config_read_fits_status_config_and_version(void) {
+  // BleService::onConfigRead fills one 384-byte buffer: status records, every register (with the
+  // longest BLE name), then the longest version record.
+  GaiaConfig c;
+  memset(c.bleName, 'x', sizeof(c.bleName) - 1);
+  c.bleName[sizeof(c.bleName) - 1] = 0;
+  uint8_t buf[384];
+  const size_t n = tlvSerialize(c, buf, sizeof(buf));
+  TEST_ASSERT_TRUE(n > 0);
+  TEST_ASSERT_TRUE(kStatusRecordsLen + n + 2 + 31 <= sizeof(buf));
+}
+
 // ------------------------------------------------------------- navigation registers
 
 static size_t putRec(uint8_t *b, uint8_t id, uint32_t v, size_t n) {
@@ -1316,6 +1379,12 @@ int main(int, char **) {
   RUN_TEST(test_status_records_need_room_for_both);
   RUN_TEST(test_0x37_is_rejected_on_write);
   RUN_TEST(test_0x37_never_appears_in_serialized_config);
+  RUN_TEST(test_version_record_layout);
+  RUN_TEST(test_version_id_is_not_a_config_register);
+  RUN_TEST(test_version_record_needs_room);
+  RUN_TEST(test_version_record_rejects_bad_strings);
+  RUN_TEST(test_0x44_is_rejected_on_write);
+  RUN_TEST(test_config_read_fits_status_config_and_version);
   RUN_TEST(test_default_config_detects_the_imu);
   RUN_TEST(test_imu_selection_from_stored_byte);
   RUN_TEST(test_probe_plan_auto_tries_the_mpu_family_first);
