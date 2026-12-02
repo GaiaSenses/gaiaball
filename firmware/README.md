@@ -10,12 +10,15 @@ centrals.
 
 - Wire protocol (UUIDs, packets, opcodes, config TLV): [`docs/protocol.md`](docs/protocol.md)
 - Tasks, cores, priorities, data flow: [`docs/architecture.md`](docs/architecture.md)
+- Published builds and how versions are numbered: [Releases](#releases)
 
 ## Layout
 
 ```
 firmware/
+  VERSION               MAJOR.MINOR of the next releases (edited by hand, see Releases)
   platformio.ini        esp32dev (firmware) + native (unit tests) environments
+  scripts/              version.py (build pre-script), next_version.py + make_manifest.py (CI)
   Gaiaball/             Arduino sketch folder (also the PlatformIO src_dir)
     Gaiaball.ino        setup(){ app.begin(); }  loop(){ park }
     src/App.*           application core: boot order + App task
@@ -86,6 +89,77 @@ Maintenance note: `driver/i2s.h` (AudioService) and `driver/adc.h` (PotService) 
 IDF 4.x APIs, removed in IDF 5 / Arduino core 3.x. The `espressif32@6.12.0` pin
 freezes this safely; an eventual core upgrade requires porting to `esp_driver_i2s`
 (std mode) and `esp_adc` (oneshot) — nothing else in the firmware depends on IDF 4.
+
+## Releases
+
+Every merge to `main` that changes what goes into the binary publishes a GitHub Release
+`firmware-vX.Y.Z` (`.github/workflows/firmware.yml`). The Config-App compares the
+ball's version with it and updates the ball over USB from the browser.
+
+**Version numbers** (semver):
+
+- `firmware/VERSION` holds `MAJOR.MINOR` (today `1.0`) and is only changed by hand.
+- PATCH is computed by CI: one more than the highest `firmware-vMAJOR.MINOR.*` tag, or
+  `0` for the first release of that line.
+- To start a new line, edit `VERSION` in the PR:
+  - `1.1` for new features (the next merge publishes `1.1.0`);
+  - `2.0` for an incompatible change (protocol or saved settings).
+
+  CI refuses a `VERSION` lower than an existing tag, because versions only go up.
+- Local builds report `<MAJOR.MINOR>.0-dev` (e.g. `1.0.0-dev`), which ranks below the
+  release of the same line, so the Config-App offers to update them.
+- PR builds report `X.Y.Z-pr.N` in the build log and are never published.
+
+**What publishes a release**: changes under `firmware/Gaiaball/`, `platformio.ini`,
+`VERSION` or `scripts/version.py`. Markdown files, tests, the release scripts and the
+workflow itself run the checks on the PR but publish nothing. A red `test` or `build`
+job publishes nothing either.
+
+**Tags**: `firmware-v*` is separate from the Pd package's `v*` tags, and neither
+workflow reacts to the other's tags. Firmware releases are created with
+`--latest=false`, so the repository's "Latest" badge stays on the Pd package. Tags are
+never moved or reused.
+
+**Assets** of each release:
+
+| File | Flash offset |
+|---|---|
+| `bootloader.bin` | `0x1000` |
+| `partitions.bin` | `0x8000` |
+| `boot_app0.bin` | `0xE000` |
+| `firmware.bin` | `0x10000` |
+
+- `manifest.json` describes the release: version, commit, the four parts with size and
+  SHA-256, and the saved-settings schema.
+- `SHA256SUMS.txt` lets you check a download with `sha256sum -c SHA256SUMS.txt`.
+- Nothing is written over NVS (`0x9000`–`0xDFFF`), so the settings saved in the ball
+  survive an update.
+
+**Pages mirror**: after each release the Config-App's Pages deploy copies the latest
+release to `https://gaiasenses.github.io/gaiaball/firmware/latest/`. The app downloads
+from there because GitHub's release download host sends no CORS headers.
+
+**Saved settings across versions**: raise `kConfigSchemaVersion` in
+`Gaiaball/src/services/ConfigStore.h` whenever config registers are added, retired or
+reinterpreted. On boot the firmware loads the saved records leniently, so after a
+schema change some settings fall back to their defaults.
+- The release manifest records the schema and the oldest release that shares it
+  (`config.sameSchemaSince`).
+- The Config-App warns people updating from an older schema that some settings may
+  return to defaults.
+- Never lower the constant: CI refuses it.
+
+Build a manifest locally (the same steps CI runs):
+
+```sh
+cd firmware
+pio run -e esp32dev
+python3 scripts/make_manifest.py --build-dir .pio/build/esp32dev \
+  --boot-app0 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+  --version 1.0.0-dev --commit "$(git rev-parse HEAD)" --out dist/firmware \
+  --config-store Gaiaball/src/services/ConfigStore.h
+python3 -m unittest discover -s scripts      # tests of the release scripts
+```
 
 ## Pinout
 
