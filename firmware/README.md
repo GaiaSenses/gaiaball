@@ -148,7 +148,8 @@ config write that lands both LED functions on the same GPIO is rejected atomical
   anti-alias filter and gyro range, the AHRS gain and its acceleration rejection, the
   gyro-bias tracker, orientation smoothing (fixed slerp or the 1-euro
   filter), the accel spike filter and EMA, the breath band-pass on the mics (HP 10 Hz /
-  LP 200 Hz, Q 5.00 default — tune against the live spectrum), the potentiometer EMA and
+  LP 200 Hz, 12 dB/oct each, Q 0.71 = flat Butterworth by default; slopes 6–48 dB/oct —
+  tune against the live spectrum, which draws the filter's real response), the potentiometer EMA and
   the CO2 EMA. See [Signal processing chains](#signal-processing-chains).
   The magnetic rejection (TLV `0x09`, Quat9 only) is no longer offered by the
   config-app; the firmware still supports it, and Quat9, through raw TLV writes.
@@ -162,7 +163,7 @@ config write that lands both LED functions on the same GPIO is rejected atomical
   finds the chip itself at boot: it reads `WHO_AM_I` at `0x75` (MPU family, read-only
   probe) and then `0xEA` at `0x00` (ICM-20948, after selecting bank 0), and saves the
   chip found as `0x34` (1 or 2), so the next boots drive it directly. A ball updated
-  from firmware older than NVS schema 9 loads as automatic whatever it had saved, so
+  from firmware older than NVS schema 11 loads as automatic whatever it had saved, so
   every ball re-detects once. The config-app can also force one chip, pick automatic
   again (re-detect at the next boot), or turn the IMU off; any change applies after a
   reboot. The drivers are register-level
@@ -353,20 +354,25 @@ carries it as milli-g, converted in `makeImuPacket`), gyro full scale selectable
 ```
    2x INMP441 ──> I2S, 32-bit stereo @ 16 kHz, 80-frame blocks (5 ms)
         │
-   [1] >>8 to 24-bit samples, DC removal
+   [1] >>8 to 24-bit samples, DC blocker (first order, 2 Hz)     (src/logic/AudioFrontEnd.h)
         │
-        ├──> [2] breath band-pass: HP biquad then LP biquad
+        ├──> [2] breath band-pass: HP then LP, Butterworth 6..48 dB/oct each,
+        │          Q = gain at the cutoff (src/logic/FilterCascade.*)
         │          │
-        │     [3] per-block sum of squares + max |sample| (16 kHz, float)
+        │     [3] per-block sum of squares + max |sample| (16 kHz, float),
+        │          and L x R over the lags the mic spacing allows (TLV 0x3B)
         │          │
-        │     [4] AudioLevelWindow: audioWindowMs (50 ms) pooled energy, fresh every block
+        │     [4] AudioLevelWindow: audioWindowMs (50 ms) pooled energy and L/R
+        │          coherence, fresh every block
         │          │
         │          ├──> [5] RMS + peak per channel ──> every ImuPacket (half-dB, u8)
-        │          │                                   and the 5 Hz SensorsPacket
+        │          │        coherence + discriminator status ──> the 5 Hz SensorsPacket
         │          │
         │          └──> [6] breath detector on RMS or peak (TLV 0x2C), threshold in dBFS:
         │                   absolute (every block, either mic over the line) or
         │                   adaptive (every 3rd block, fast EMA vs slow EMA + threshold);
+        │                   [6b] discriminators: coherence below 0x3A, the ball still
+        │                   (0x3D, IMU: net rotation, tremor averaged out), held 0x3C ms;
         │                   re-arm in dB, debounce
         │                   │
         │                   ├──> breath event ──> LED flash + virtual CO2 pulse
@@ -378,12 +384,13 @@ carries it as milli-g, converted in `makeImuPacket`), gyro full scale selectable
 
 | # | Stage | What goes wrong without it | What it buys |
 |---|---|---|---|
-| 1 | 24-bit extraction + DC removal | The INMP441 pushes 24-bit data inside 32-bit slots and carries a DC offset that would bias every RMS value. | A zero-mean signal, so RMS measures sound and not the offset. The 5 ms block exists because the envelope published on the orientation packet can never be fresher than one block, and that packet goes out at up to 200 Hz. |
-| 2 | Breath band-pass (`audioBpfEnabled`, HP/LP + Q) | Handling noise and table thumps live below the breath band; speech and room tone above it. Both fire the detector. | Only the breath band reaches the detector. The cut-offs are tuned against the live spectrum in the config-app, which is what the opt-in raw stream is for. |
+| 1 | 24-bit extraction + DC blocker | The INMP441 pushes 24-bit data inside 32-bit slots and carries a DC offset that would bias every RMS value. | A zero-mean signal, so RMS measures sound and not the offset. A continuous first-order high-pass at 2 Hz (-0.17 dB at 10 Hz), seeded with the first sample so the offset never comes out as a step. Until v9 this was the mean of each 5 ms block subtracted from it, which is not a DC remover but a time-varying high-pass: ~-3 dB at 90 Hz, -21 dB at 10 Hz, and it moved low-frequency energy to multiples of 200 Hz, in the detector and in the spectrum alike. The 5 ms block exists because the envelope published on the orientation packet can never be fresher than one block, and that packet goes out at up to 200 Hz. |
+| 2 | Breath band-pass (`audioBpfEnabled`, HP/LP: cutoff, slope `0x38`/`0x39`, Q) | Handling noise and table thumps live below the breath band; speech and room tone above it. Both fire the detector. | Only the breath band reaches the detector, rolled off at the chosen slope (6, 12, 18, 24, 36 or 48 dB/oct: a Butterworth of order slope/6), not cut like a wall. Q is the gain exactly at the cutoff (0.71 = flat). Each filter is a cascade of TPT state-variable sections, chosen over direct-form biquads because they stay accurate in float32 with a cutoff of a few Hz at 16 kHz (48 dB/oct at 1 Hz: error ~100 dB below the signal, against ~45 dB for a DF2T cascade). Cost per sample and microphone: 7 multiplies per second-order section, so the default 12+12 dB/oct is two sections and the worst case 48+48 is eight (~25 instructions each on the LX6). The raw stream is tapped before the band-pass; the config-app draws the filter's analytic response over it. |
 | 3 | Sum of squares + peak, in `float` | Instantaneous amplitude swings sample to sample; a threshold on it would chatter. A peak measured on the decimated stream (as the browser used to) is averaged over 8 samples, so it under-reads every transient. | Energy and the true 16 kHz peak of the same signal, so peak/RMS is a meaningful crest factor. `float`, not `double`: the Xtensa LX6 FPU is single-precision, so every double operation here was emulated in software — more cycles than the rest of the audio front end put together, for an error of 1e-4 dB. |
 | 4 | Pooled window, `audioWindowMs` (TLV 0x2F, default 50 ms; `src/logic/AudioFeatures.*`) | At 200 Hz a block is 5 ms — shorter than one period of the low end of the breath band (10 ms at 100 Hz) — so a single block measures instantaneous amplitude, not energy, and the value wobbles with the waveform. | An energy window (50 ms by default, 5–200 ms configurable live) that still refreshes every block: a stable number at a fast rate, instead of having to choose. Longer = steadier, slower to rise and fall. |
 | 5 | Envelope on the wire (`audioRmsHalfDb`, `audioPeakHalfDb`) | The envelope used to reach the host at 5 Hz (SensorsPacket) or had to be re-derived in the browser from the decimated stream — a 200 ms-old number, or a wrong one. | The signal the application actually uses as a control arrives at the orientation rate (up to 200 Hz), with the same timestamp, for 4 bytes on a packet that was already being sent. |
 | 6 | Breath detector (`src/logic/BreathDetector.*`), absolute or adaptive (TLV `0x2D`), on RMS or peak (TLV `0x2C`) | A threshold in raw counts means nothing to the person tuning it, and one detector does not fit every room: a fixed line is predictable in a quiet hall but fires constantly in a noisy one, while an adaptive line follows the room but is harder to read. | The threshold is set in dBFS (potentiometer −60…0 dBFS, or TLV `0x2B`) and converted to counts of the chosen metric on the audio task. **Absolute** (default) runs on every 5 ms block and fires when either microphone passes the line, so what the chart shows is what fires. **Adaptive** compares the fast envelope of the louder microphone against a slow envelope (the room's own noise floor) plus the threshold; it runs every 3rd block (15 ms) on purpose: its EMA coefficients (`0x11`/`0x12`) are per update and were tuned against the old 16 ms block, so keeping the cadence keeps the stored alphas meaningful. Both re-arm once the level falls `breathRearmDb` (TLV `0x2E`, default 6 dB) below the line, and debounce (`0x13`) turns one long breath into exactly one event. The state "breath recognized" rides on every ImuPacket as flags bit 4, latched until sent. |
+| 6b | Breath discriminators (v10; `BreathParams`, `StillnessDetector`; TLVs `0x3A`–`0x3F`, `0x42`, `0x43`) | A band-pass and a line answer "was there loud low sound?", not "was it a breath?". Speech close to the ball (its fundamental is in the band, its plosives are puffs of air), the bass of music in the room, knocks, and above all the hands that hold and turn the ball all fire it. | Three cheap tests of *what kind* of sound it is, each with an off value. **Coherence** (`0x3A`, default 0.60): a far sound reaches both microphones as the same wave, a breath is turbulence different at each port, so the fire needs the normalized L·R correlation of the band-passed signals to be below the limit; it is searched over the lags the microphone spacing allows (`0x3B`, 15.4 mm on the board → ±1 sample at 16 kHz), 3 multiplies per sample. Measured in the native tests: independent noise in the default band gives a median coherence of 0.13 and no 50 ms window at or above 0.60 in 20 s; one sound on both microphones stays above 0.99; a 1-sample delay reads 0.64 without the lag search and 0.99 with it. **Duration** (`0x3C`, default 120 ms): the condition must hold without a break, which a knock (tens of ms) and syllables do not; it delays every fire by that much. **Only when still** (`0x3D`, on by default): artists blow only on a ball held still, and turning it is navigating the globe, so nothing fires while the ball moves. The App task feeds every IMU sample (bias-corrected angular-velocity vector, raw accelerometer magnitude) to `StillnessDetector`: moving = the *net* angular speed — the vector averaged with time constant `0x43` (100 ms), so hand tremor (8–12 Hz, back and forth) cancels while a real turn adds up — above `0x3E` (20 °/s), or a raw accelerometer sample more than `0x3F` (300 mg) off 1 g (knocks), held `0x42` (300 ms). Measured: a 10 Hz tremor of 30 °/s peak plus 3 °/s drift reads 5.6 °/s net (8.2 in the first half second) and never counts as moving; a 60 °/s turn is caught in 40 ms and the ball is still again 400 ms after it ends. The SensorsPacket carries the coherence, the net speed and which criterion is holding a breath back. Defaults are estimates, not yet tuned with the ball. |
 | 7 | Decimation to 2 kHz, opt-in (`audioRawStream`) | Streaming 16 kHz audio over BLE would eat the notify budget the orientation stream needs. Streaming even the decimated version *all the time* costs more air time than every other packet put together. | ~4.3 kB/s instead of ~32 kB/s while it is on, and nothing at all while it is off — which is the default, because only the spectrum view needs it. Average-of-8 is the anti-alias filter for that decimation. |
 
 ### CO2 (SC8-CO2-5K)
@@ -493,7 +500,8 @@ persisted only by command `0x11`. Full table with types: [`docs/protocol.md`](do
 | `0x1E` | magCal — 24-byte hard/soft-iron record (see protocol.md) | identity |
 | `0x10`–`0x14` | audio: enabled, fast/slow alpha ×1000 (adaptive detector only), debounceMs, potControlsThreshold (1 pot / 0 fixed `0x2B`) | 1, 250, 995, 3000, 1 |
 | `0x2B`–`0x2E` | breath: threshold as −dBFS ×100 (0–9000), metric (0 RMS / 1 peak), detector (0 absolute / 1 adaptive), re-arm dB (0–20) | 3550 (−35.5 dBFS), 0, 0, 6 |
-| `0x16`–`0x1A` | breath band-pass: enabled, HP Hz, HP Q×100, LP Hz, LP Q×100 (LP > HP enforced) | 1, 10, 500, 200, 500 |
+| `0x16`–`0x1A` | breath band-pass: enabled, HP Hz, HP Q×100, LP Hz, LP Q×100 (LP > HP enforced; Q = gain at the cutoff, 71 = flat) | 1, 10, 71, 200, 71 |
+| `0x38`, `0x39` | band-pass slopes, HP and LP, dB/octave: 6, 12, 18, 24, 36 or 48 | 12, 12 |
 | `0x1F` | audioRawStream — raw 2 kHz stream on/off (costs ~4.3 kB/s; only the spectrum view needs it) | 0 |
 | `0x2F` | audioWindowMs — RMS/peak window, ms (5–200, whole 5 ms blocks, applied live) | 50 |
 | `0x1B` | potEmaAlphaX1000 (the pot maps 0…4095 to −60…0 dBFS, 0.5 dB hysteresis) | 300 |

@@ -8,7 +8,7 @@ Data: 2026-11-12 · Branch de destino: `feature/firmware-v2`
 > `0xEA` em `0x00` no banco 0 (ICM-20948), e **grava o chip encontrado** como a escolha (`1` ou
 > `2`): a detecção roda uma vez. O chip encontrado vai nos bits 4–5 do `0x35`. As escolhas
 > manuais continuam (`1`, `2`, e agora procuram só o chip escolhido) e `0` passou a ser
-> "desligado". **Qualquer** valor salvo antes do schema 9 da NVS carrega como automático: toda
+> "desligado". **Qualquer** valor salvo antes do schema 11 da NVS carrega como automático: toda
 > bola que recebe o firmware novo detecta o IMU de novo uma vez. O texto abaixo descreve o
 > desenho original de 2026-11-12 e fica como registro.
 

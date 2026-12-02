@@ -122,8 +122,36 @@ e o cabeçalho diz de onde vem o número (leitura real, pulso virtual, sem leitu
 | CO₂ (SC8-CO2-5K) | ppm | o sensor emite 1 quadro/s sozinho por UART (9600 8N1); o firmware só escuta, nunca transmite (uma consulta pararia o fluxo do sensor). EMA opcional, TLV `0x28`. O pacote de CO₂ também traz o bit de **gatilho** (nível `0x29` com histerese `0x2A`) |
 | Potenciômetro | % do curso e dBFS | ADC filtrado 0–4095 → 0–100 % e −60…0 dBFS (a sensibilidade que o botão dá; o limiar efetivo aparece como linha contínua só no gráfico da medida ativa, que segue a chave RMS/Pico da Configuração no instante do clique, antes mesmo de aplicar: "Microfones - RMS" ou "Microfones - Pico"; cada um traz os dois microfones) |
 
-O nível efetivo de disparo do detector, o potenciômetro e as flags de saúde chegam num pacote
-próprio (`SensorsPacket`, 5 Hz, na característica de diagnóstico — ver
+### Sopro: descartar outros sons
+
+Além do passa-banda e da linha, o detector usa três critérios para não confundir sopro com
+outros sons graves e fortes (firmware v10). Ficam em **Avançado → "Sopro: descartar outros
+sons"**, cada um com seu interruptor (desligado = comportamento de antes):
+
+- **Coerência máxima entre os microfones** (padrão 0,60): som que vem de longe (voz, música,
+  uma batida na mesa) chega aos dois microfones como a mesma onda, coerência perto de 1; o
+  sopro é turbulência diferente em cada microfone, coerência perto de 0. O sopro só dispara
+  com a coerência abaixo do limite. A **distância entre os microfones** (padrão 15,4 mm, M1–M2
+  na placa do KiCAD) define os atrasos que a coerência procura.
+- **Duração mínima do sopro** (padrão 120 ms): o som precisa ficar acima da linha, sem
+  interrupção, por esse tempo. Rejeita batidas e sílabas; todo sopro chega esse tempo depois.
+- **Sopro só com a bola parada** (ligado por padrão): o artista só sopra com a bola parada na
+  mão, e girar a bola é navegar o globo. Enquanto o IMU vê a bola em movimento nada dispara, e o
+  sopro só vale depois que ela fica parada por 300 ms. "Em movimento" é a rotação **líquida**
+  acima de 20 °/s (a velocidade angular em média como vetor, com constante de 100 ms: o tremor
+  da mão, de 8–12 Hz, vai e volta e se cancela; um giro de verdade se soma) ou uma batida
+  (aceleração a mais de 300 mg de 1 g). Nos testes, um tremor de 30 °/s instantâneos dá ~5,6 °/s
+  líquidos e nunca conta como movimento; um giro de 60 °/s é percebido em 40 ms.
+
+O cartão **Sopro: descarte**, no painel Sensores, mostra ao vivo a coerência dos microfones
+(barra, de 0 a 1) com o limite da Configuração marcado (o traço mexe enquanto o campo é
+editado, antes de aplicar), o estado do detector (abaixo da linha, acima da linha,
+aguardando a duração, bloqueado por som de longe, bloqueado por bola em movimento) e a
+rotação líquida da bola ao vivo contra o limite, dizendo se ela conta como parada. Os
+valores padrão são estimativas e ainda não foram ajustados com a bola.
+
+O nível efetivo de disparo do detector, o potenciômetro, a coerência e o estado dos critérios
+do sopro chegam num pacote próprio (`SensorsPacket`, 5 Hz, na característica de diagnóstico — ver
 `firmware/docs/protocol.md`); o envelope dos microfones (RMS e pico por canal) e o bit de
 sopro viajam junto com a orientação no `ImuPacket` v2, com o mesmo carimbo de tempo. No modo demo o
 painel roda com dados sintéticos.
@@ -143,15 +171,35 @@ espremidos no canto esquerdo; ou **linear, de 0 a 1000 Hz**.
 > ~53 % do total quando ligado) e nada mais depende dele: o RMS e o pico vêm medidos do
 > firmware. Desligue ao terminar o ajuste.
 
-Sopre na bola e observe quais frequências sobem. As linhas tracejadas marcam os cortes
-HP/LP e um **cinza claro cobre o que o passa-banda corta**. Os dois seguem os campos
-**High-pass** e **Low-pass** da Configuração enquanto você digita, antes de aplicar; um
-corte diferente do que o firmware ecoa em cada pacote aparece como "(não aplicado)". Com o
-passa-banda desligado, o cinza e as linhas somem. Os
-filtros (HP 10 Hz / LP 200 Hz, Q 5,00 por padrão) são aplicados **no firmware**,
-antes do detector de pico — o espectro mostra o sinal **cru**, justamente para
-escolher os cortes. Atenção: Q > 0,71 cria um pico ressonante de ~20·log₁₀(Q) dB
-exatamente no corte; a inclinação da atenuação vem da ordem do filtro, não do Q.
+Sopre na bola e observe quais frequências sobem. O espectro é o som **antes** do
+passa-banda (o que chega aos filtros). Por cima dele o gráfico desenha:
+
+- a **resposta real do passa-banda** (curva grossa, eixo da direita em dB: 0 dB passa
+  inteiro, −20 dB sobra um décimo da amplitude), calculada com o mesmo projeto do firmware
+  (Butterworth da inclinação escolhida, Q = ganho no corte, transformada bilinear a 16 kHz).
+  Medido no firmware compilado no PC, o modelo bate com ele em 463 pontos com diferença
+  máxima de 0,03 dB;
+- o **espectro após o filtro** (linha azul): o espectro cru somado, em dB, à resposta. É uma
+  estimativa do que o detector de sopro recebe, calculada aqui, não medida. Vale para o som
+  abaixo de 1 kHz: o detector filtra a 16 kHz, mas o fluxo cru é reduzido a 2 kHz por média
+  de 8 amostras, que cai ~4 dB em 1 kHz e dobra o que está entre 1 e 8 kHz para dentro de
+  0–1 kHz. Esse som aparece aqui maior do que o detector o recebe;
+- uma linha pontilhada em cada corte, com a inclinação e o Q.
+
+Tudo segue os campos **High-pass**, **Low-pass**, **Inclinação** e **Q** da Configuração
+enquanto você edita, antes de aplicar; até aplicar (ou se o corte for diferente do que o
+firmware ecoa em cada pacote do stream), as duas curvas ficam tracejadas e os cortes
+marcados "(não aplicado)". Presets salvos antes das inclinações existirem trazem Q 5,00 (o
+padrão antigo) como 0,71, a mesma regra do firmware. Com o
+stream cru desligado, só a resposta aparece. Com o passa-banda desligado, a curva e as
+linhas somem.
+
+Os filtros rodam **no firmware**, antes do detector, do RMS e do pico. Cada corte tem uma
+**inclinação** de 6, 12, 18, 24, 36 ou 48 dB/oitava (Butterworth de ordem inclinação ÷ 6;
+padrão 12) e um **Q** que é o ganho exatamente no corte, em qualquer inclinação: 0,71 =
+−3 dB (banda plana, o padrão), 1,00 = 0 dB, 5,00 = +14 dB (pico ressonante). Em 6 dB/oit
+não existe Q e o campo some. Bolas gravadas com firmware anterior guardavam Q 5,00 (o
+padrão antigo): ao ligar com o firmware novo, um Q guardado igual a 5,00 passa a 0,71.
 
 ## Navegação do globo
 

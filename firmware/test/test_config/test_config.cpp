@@ -1,6 +1,7 @@
 #include <unity.h>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include "../../Gaiaball/src/logic/GaiaConfig.h"
 #include "../../Gaiaball/src/logic/ImuSelection.h"
 #include "../../Gaiaball/src/logic/ImuStatus.h"
@@ -41,9 +42,11 @@ void test_defaults_match_legacy() {
   TEST_ASSERT_EQUAL(0, c.accelLpAlphaX1000);   // accel filter off = legacy raw
   TEST_ASSERT_EQUAL(1, c.audioBpfEnabled);     // breath band-pass on by default
   TEST_ASSERT_EQUAL(10, c.audioHpHz);
-  TEST_ASSERT_EQUAL(500, c.audioHpQX100);      // Q = 5.00 (requested "high Q")
+  TEST_ASSERT_EQUAL(71, c.audioHpQX100);       // Q = 0.71: flat Butterworth band (was 5.00 until v9)
   TEST_ASSERT_EQUAL(200, c.audioLpHz);
-  TEST_ASSERT_EQUAL(500, c.audioLpQX100);
+  TEST_ASSERT_EQUAL(71, c.audioLpQX100);
+  TEST_ASSERT_EQUAL(12, c.audioHpSlopeDbOct);  // 12 dB/oct = the single biquad of before v9
+  TEST_ASSERT_EQUAL(12, c.audioLpSlopeDbOct);
   TEST_ASSERT_EQUAL(300, c.potEmaAlphaX1000);  // legacy 0.3
   TEST_ASSERT_EQUAL(1000, c.co2EmaAlphaX1000); // 1000 = no smoothing (legacy)
   TEST_ASSERT_EQUAL(0, c.serialLogEnabled);    // serial log OFF by default
@@ -362,6 +365,72 @@ void test_raw_audio_stream_defaults_off_and_roundtrips() {
   TEST_ASSERT_EQUAL(0, c.audioRawStream);
 }
 
+// Band-pass slopes (0x38 HP, 0x39 LP): only the standard 6/12/18/24/36/48 dB/oct; any
+// other value fails the whole write, and the pair round-trips through the serializer.
+void test_band_slopes_accept_only_standard_values() {
+  for (uint8_t v : {6, 12, 18, 24, 36, 48}) {
+    GaiaConfig c;
+    const uint8_t buf[] = {0x38, 1, v, 0x39, 1, v};
+    TEST_ASSERT_TRUE(tlvApply(c, buf, sizeof buf));
+    TEST_ASSERT_EQUAL(v, c.audioHpSlopeDbOct);
+    TEST_ASSERT_EQUAL(v, c.audioLpSlopeDbOct);
+  }
+  for (uint8_t v : {0, 5, 7, 30, 42, 49, 54, 255}) {
+    const uint8_t hp[] = {0x02, 1, 20, 0x38, 1, v};  // a valid record first: all or nothing
+    assertRejected(hp, sizeof hp);
+    const uint8_t lp[] = {0x39, 1, v};
+    assertRejected(lp, sizeof lp);
+  }
+  const uint8_t u16[] = {0x38, 2, 24, 0};  // u8 register
+  assertRejected(u16, sizeof u16);
+
+  GaiaConfig a;
+  a.audioHpSlopeDbOct = 48;
+  a.audioLpSlopeDbOct = 18;
+  uint8_t buf[384];
+  const size_t n = tlvSerialize(a, buf, sizeof buf);
+  GaiaConfig b;
+  TEST_ASSERT_TRUE(tlvApply(b, buf, n));
+  TEST_ASSERT_EQUAL(48, b.audioHpSlopeDbOct);
+  TEST_ASSERT_EQUAL(18, b.audioLpSlopeDbOct);
+}
+
+// A stored invalid slope (a hand-edited NVS, a future value) is skipped on the lenient
+// load and the default stays.
+void test_lenient_load_skips_invalid_slope() {
+  GaiaConfig c;
+  const uint8_t buf[] = {0x38, 1, 30, 0x39, 1, 36};
+  TEST_ASSERT_EQUAL(1, tlvApplyLenient(c, buf, sizeof buf));
+  TEST_ASSERT_EQUAL(12, c.audioHpSlopeDbOct);
+  TEST_ASSERT_EQUAL(36, c.audioLpSlopeDbOct);
+}
+
+// Before schema v9 the band-pass Q default was 500 (Q 5.00). A config saved by an older
+// firmware that still holds 500 moves to the new flat default; any other Q is the
+// person's and stays; a v9 save is final (500 chosen again sticks).
+void test_band_q_migration_from_pre_v9() {
+  GaiaConfig old;
+  old.audioHpQX100 = 500;
+  old.audioLpQX100 = 500;
+  migrateStoredConfig(old, 8);
+  TEST_ASSERT_EQUAL(71, old.audioHpQX100);
+  TEST_ASSERT_EQUAL(71, old.audioLpQX100);
+
+  GaiaConfig tuned;
+  tuned.audioHpQX100 = 500;  // untouched old default
+  tuned.audioLpQX100 = 300;  // tuned by hand
+  migrateStoredConfig(tuned, 0);  // no "ver" key at all
+  TEST_ASSERT_EQUAL(71, tuned.audioHpQX100);
+  TEST_ASSERT_EQUAL(300, tuned.audioLpQX100);
+
+  GaiaConfig chosen;
+  chosen.audioHpQX100 = 500;
+  chosen.audioLpQX100 = 500;
+  migrateStoredConfig(chosen, 9);
+  TEST_ASSERT_EQUAL(500, chosen.audioHpQX100);
+  TEST_ASSERT_EQUAL(500, chosen.audioLpQX100);
+}
+
 void test_imu_fusion_registers_roundtrip() {
   const uint8_t buf[] = {
       0x05, 1, 4,           // imuDlpfMode = 4 (20 Hz)
@@ -511,7 +580,7 @@ void test_probe_plan_manual_choice_tries_only_that_chip(void) {
   TEST_ASSERT_EQUAL_UINT8(0, imuProbePlan(ImuSelection::Off).count);  // bus untouched
 }
 
-void test_any_imu_choice_saved_before_v9_becomes_auto(void) {
+void test_any_imu_choice_saved_before_v11_becomes_auto(void) {
   // Every ball that receives this firmware re-detects its IMU on the first boot,
   // whatever it had saved: "not configured" (0) and a manual chip (1, 2) alike.
   TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 8));
@@ -519,10 +588,26 @@ void test_any_imu_choice_saved_before_v9_becomes_auto(void) {
   TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(2, 8));
   TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(1, 7));
   TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 0));  // no "ver" key at all
-  TEST_ASSERT_EQUAL_UINT8(9, kImuAutoSchema);
+  // Saved by the band-pass (v9) or breath-discriminator (v10) firmware, which predate
+  // auto-detection: auto as well.
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(1, 9));
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(2, 10));
+  TEST_ASSERT_EQUAL_UINT8(11, kImuAutoSchema);
 }
 
-void test_imu_choice_saved_from_v9_on_is_kept(void) {
+void test_stored_config_migration_includes_the_imu(void) {
+  // ConfigStore runs one migration (migrateStoredConfig); it must carry the IMU step.
+  GaiaConfig fromV10;
+  fromV10.imuChip = 2;
+  migrateStoredConfig(fromV10, 10);
+  TEST_ASSERT_EQUAL_UINT8(3, fromV10.imuChip);
+  GaiaConfig fromV11;
+  fromV11.imuChip = 1;
+  migrateStoredConfig(fromV11, 11);
+  TEST_ASSERT_EQUAL_UINT8(1, fromV11.imuChip);
+}
+
+void test_imu_choice_saved_from_v11_on_is_kept(void) {
   // Saved by this firmware: an explicit off, a chip (picked or detected) or auto stay.
   TEST_ASSERT_EQUAL_UINT8(0, migrateImuChip(0, kImuAutoSchema));
   TEST_ASSERT_EQUAL_UINT8(1, migrateImuChip(1, kImuAutoSchema));
@@ -1156,6 +1241,70 @@ void test_default_serialized_length_fits_buffer() {
   printf("default serialized config: %u bytes\n", (unsigned)n);
 }
 
+// --- Breath discriminators (v10): 0x3A..0x3F, 0x42 and 0x43 -----------------------
+
+void test_breath_discriminator_registers_roundtrip() {
+  GaiaConfig src;
+  src.breathCoherenceMaxX100 = 75;
+  src.micSpacingMmX10 = 320;
+  src.breathMinDurationMs = 250;
+  src.breathStillOnly = 0;
+  src.stillMaxDps = 90;
+  src.stillMaxAccelMg = 500;
+  src.stillHoldMs = 1000;
+  src.stillWindowMs = 250;
+  uint8_t buf[384];
+  const size_t n = tlvSerialize(src, buf, sizeof buf);
+  const uint8_t ids[] = {0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x42, 0x43};
+  for (uint8_t id : ids) TEST_ASSERT_NOT_NULL(findRec(buf, n, id));
+  GaiaConfig dst;
+  TEST_ASSERT_TRUE(tlvApply(dst, buf, n));
+  TEST_ASSERT_EQUAL(75, dst.breathCoherenceMaxX100);
+  TEST_ASSERT_EQUAL(320, dst.micSpacingMmX10);
+  TEST_ASSERT_EQUAL(250, dst.breathMinDurationMs);
+  TEST_ASSERT_EQUAL(0, dst.breathStillOnly);
+  TEST_ASSERT_EQUAL(90, dst.stillMaxDps);
+  TEST_ASSERT_EQUAL(500, dst.stillMaxAccelMg);
+  TEST_ASSERT_EQUAL(1000, dst.stillHoldMs);
+  TEST_ASSERT_EQUAL(250, dst.stillWindowMs);
+}
+
+void test_breath_discriminator_registers_boundaries() {
+  GaiaConfig c;
+  const uint8_t lo[] = {0x3A, 1, 0, 0x3B, 2, 1, 0, 0x3C, 2, 0, 0, 0x3D, 1, 0,
+                        0x3E, 2, 1, 0, 0x3F, 2, 10, 0, 0x42, 2, 0, 0, 0x43, 2, 10, 0};
+  TEST_ASSERT_TRUE(tlvApply(c, lo, sizeof lo));
+  TEST_ASSERT_EQUAL(0, c.breathCoherenceMaxX100);
+  TEST_ASSERT_EQUAL(0, c.breathMinDurationMs);
+  TEST_ASSERT_EQUAL(0, c.breathStillOnly);
+  TEST_ASSERT_EQUAL(0, c.stillHoldMs);
+  TEST_ASSERT_EQUAL(10, c.stillWindowMs);
+  // 0x3A 100 (off), 0x3B 2000 (200 mm), 0x3C 2000, 0x3D 1, 0x3E 2000, 0x3F 4000, 0x42 5000,
+  // 0x43 1000
+  const uint8_t hi[] = {0x3A, 1, 100, 0x3B, 2, 0xD0, 0x07, 0x3C, 2, 0xD0, 0x07, 0x3D, 1, 1,
+                        0x3E, 2, 0xD0, 0x07, 0x3F, 2, 0xA0, 0x0F, 0x42, 2, 0x88, 0x13,
+                        0x43, 2, 0xE8, 0x03};
+  TEST_ASSERT_TRUE(tlvApply(c, hi, sizeof hi));
+  TEST_ASSERT_EQUAL(100, c.breathCoherenceMaxX100);
+  TEST_ASSERT_EQUAL(2000, c.micSpacingMmX10);
+  TEST_ASSERT_EQUAL(1, c.breathStillOnly);
+  TEST_ASSERT_EQUAL(4000, c.stillMaxAccelMg);
+  TEST_ASSERT_EQUAL(5000, c.stillHoldMs);
+  TEST_ASSERT_EQUAL(1000, c.stillWindowMs);
+}
+
+void test_breath_discriminator_registers_reject_out_of_range() {
+  const uint8_t bad[][4] = {
+      {0x3A, 1, 101, 0},     {0x3B, 2, 0, 0},       {0x3B, 2, 0xD1, 0x07},  // 2001
+      {0x3C, 2, 0xD1, 0x07}, {0x3D, 1, 2, 0},       {0x3E, 2, 0, 0},
+      {0x3F, 2, 9, 0},       {0x3F, 2, 0xA1, 0x0F}, {0x42, 2, 0x89, 0x13},  // 4001, 5001
+      {0x43, 2, 9, 0},       {0x43, 2, 0xE9, 0x03},                         // 9, 1001
+  };
+  for (const auto &b : bad) assertRejected(b, b[1] == 1 ? 3 : 4);
+  const uint8_t wrongLen[] = {0x3B, 1, 5};  // u16 register sent as u8
+  assertRejected(wrongLen, sizeof wrongLen);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_status_byte_encodes_boot_selection_and_found);
@@ -1171,8 +1320,9 @@ int main(int, char **) {
   RUN_TEST(test_imu_selection_from_stored_byte);
   RUN_TEST(test_probe_plan_auto_tries_the_mpu_family_first);
   RUN_TEST(test_probe_plan_manual_choice_tries_only_that_chip);
-  RUN_TEST(test_any_imu_choice_saved_before_v9_becomes_auto);
-  RUN_TEST(test_imu_choice_saved_from_v9_on_is_kept);
+  RUN_TEST(test_any_imu_choice_saved_before_v11_becomes_auto);
+  RUN_TEST(test_stored_config_migration_includes_the_imu);
+  RUN_TEST(test_imu_choice_saved_from_v11_on_is_kept);
   RUN_TEST(test_auto_saves_the_chip_it_found);
   RUN_TEST(test_imu_chip_out_of_range_rejects_whole_write);
   RUN_TEST(test_mag_axis_remap_out_of_range_rejects_whole_write);
@@ -1199,6 +1349,9 @@ int main(int, char **) {
   RUN_TEST(test_lenient_restores_cross_field_invariants);
   RUN_TEST(test_imu_fusion_defaults);
   RUN_TEST(test_raw_audio_stream_defaults_off_and_roundtrips);
+  RUN_TEST(test_band_slopes_accept_only_standard_values);
+  RUN_TEST(test_lenient_load_skips_invalid_slope);
+  RUN_TEST(test_band_q_migration_from_pre_v9);
   RUN_TEST(test_imu_fusion_registers_roundtrip);
   RUN_TEST(test_imu_fusion_registers_reject_out_of_range);
   RUN_TEST(test_mag_calibration_roundtrip);
@@ -1221,5 +1374,8 @@ int main(int, char **) {
   RUN_TEST(test_audio_window_register);
   RUN_TEST(test_breath_regs_serialized_and_0x15_absent);
   RUN_TEST(test_default_serialized_length_fits_buffer);
+  RUN_TEST(test_breath_discriminator_registers_roundtrip);
+  RUN_TEST(test_breath_discriminator_registers_boundaries);
+  RUN_TEST(test_breath_discriminator_registers_reject_out_of_range);
   return UNITY_END();
 }

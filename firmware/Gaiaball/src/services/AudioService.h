@@ -8,7 +8,7 @@
 
 #include "../logic/AudioDecimator.h"
 #include "../logic/AudioFeatures.h"
-#include "../logic/Biquad.h"
+#include "../logic/AudioFrontEnd.h"
 #include "../logic/BreathDetector.h"
 #include "../logic/GaiaConfig.h"
 
@@ -18,23 +18,32 @@ namespace gaia {
 // streamer.
 //
 // Pipeline per 80-frame block (5 ms at 16 kHz, 32-bit I2S, samples >> 8 = 24-bit
-// counts):
-//   i2s_read -> per-block DC removal ->
+// counts), the per-sample part in AudioFrontEnd (logic/, host-tested):
+//   i2s_read -> continuous DC blocker (2 Hz, first order) ->
 //     (a) raw mono mix -> AudioDecimator -> 2 kHz int16 chunks for the config-app
-//         spectrum analyzer (the FFT runs in the frontend). OPT-IN: only while
-//         GaiaConfig::audioRawStream is set, because this one stream used to be 53 %
-//         of all the BLE air time on the link;
-//     (b) optional breath band-pass (HP then LP biquads, config TLV 0x16..0x1A)
-//         -> per-channel sum of squares and max |sample| -> AudioLevelWindow (audioWindowMs,
-//            TLV 0x2F, default 50 ms, pooled energy, fresh every block) ->
+//         spectrum analyzer (the FFT runs in the frontend). Taken BEFORE the band-pass.
+//         OPT-IN: only while GaiaConfig::audioRawStream is set, because this one stream
+//         used to be 53 % of all the BLE air time on the link;
+//     (b) optional breath band-pass (HP then LP, Butterworth 6..48 dB/oct with Q = gain at
+//         the cutoff, config TLV 0x16..0x1A, 0x38, 0x39; see FilterCascade)
+//         -> per-channel sum of squares, max |sample| and left x right products over the
+//            lags the microphone spacing allows (TLV 0x3B) -> AudioLevelWindow (audioWindowMs,
+//            TLV 0x2F, default 50 ms, pooled energy and coherence, fresh every block) ->
 //              - levels(), published on every ImuPacket (RMS + peak per channel) and
 //                on the 5 Hz SensorsPacket;
 //              - BreathDetector fed with both channels of the configured metric
-//                (TLV 0x2C: RMS or peak) -> peak callback on the firing edge, and
-//                the breath bit (recognized + latch) for the ImuPacket. The absolute
-//                detector runs on every block; the adaptive one every 3rd block.
-// With the band-pass disabled the RMS math is identical to the reference
-// computeStereoRms() (logic/AudioBlock.h), which stays as the host-tested spec.
+//                (TLV 0x2C: RMS or peak), the coherence and the moving flag the App
+//                task sets from the IMU (setMoving) -> peak callback on the firing
+//                edge, and the breath bit (recognized + latch) for the ImuPacket. The
+//                discriminators (v10: coherence 0x3A, duration 0x3C, still-only 0x3D)
+//                gate the fire; see BreathParams. The absolute detector runs on
+//                every block; the adaptive one every 3rd block.
+// The DC blocker replaced a per-block mean subtraction (v9), which acted as a hidden
+// high-pass near 90 Hz and folded low frequencies to multiples of 200 Hz.
+//
+// CPU: per sample and channel, 1 multiply for the DC blocker and 7 per second-order
+// section of the band-pass (12 dB/oct = one section). The worst case, 48 + 48 dB/oct, is
+// 8 sections per channel.
 //
 // WHY the block is 5 ms and not 16 ms: the published envelope can never be fresher
 // than one block, and the orientation notify rate goes up to 200 Hz. The per-sample
@@ -54,8 +63,10 @@ namespace gaia {
 //    prio 2): keep both short and non-blocking.
 //  - applyConfig() is safe from any task; the audio task picks it up next block.
 //  - takeAudioChunk() is safe from any task (short critical section).
-//  - breathRecognized(), takeBreathLatch() and triggerLevelCounts() are atomics the
-//    audio task writes on every block: safe from any task.
+//  - breathRecognized(), takeBreathLatch(), triggerLevelCounts(), coherence() and
+//    breathStatus() are atomics the audio task writes on every block: safe from any task.
+//  - setMoving() is an atomic store: safe from any task (the App task calls it on every
+//    IMU sample).
 //  - If I2S init fails, ok() is false and the task is never started.
 class AudioService {
  public:
@@ -83,6 +94,12 @@ class AudioService {
   // Effective trigger level in counts of the active metric (absolute: the line;
   // adaptive: slow baseline + threshold). Published on the SensorsPacket.
   float triggerLevelCounts() const { return triggerLevel_.load(); }
+  // Left/right coherence of the current window, 0..1 (AudioLevels::coherence).
+  float coherence() const { return coherence_.load(); }
+  // BreathDetector::status() bits (kBreath*), as of the last detector update; 0 while off.
+  uint8_t breathStatus() const { return breathStatus_.load(); }
+  // The ball is moving (StillnessDetector on the App task).
+  void setMoving(bool on) { moving_.store(on); }
 
   // Copies the latest 2 kHz chunk (AudioDecimator::kChunkSamples int16) and clears
   // the ready flag. Returns false when no fresh chunk is available.
@@ -108,9 +125,15 @@ class AudioService {
   std::atomic<bool> enabled_{true};
   std::atomic<bool> bpfEnabled_{true};
   std::atomic<bool> rawStreamEnabled_{false};
-  std::atomic<uint16_t> hpHz_{10}, hpQX100_{500}, lpHz_{200}, lpQX100_{500};
+  std::atomic<uint16_t> hpHz_{10}, hpQX100_{71}, lpHz_{200}, lpQX100_{71};
+  std::atomic<uint8_t> hpSlope_{12}, lpSlope_{12};
   std::atomic<uint16_t> windowMs_{50};
+  std::atomic<uint8_t> coherenceMaxX100_{60};
+  std::atomic<uint16_t> micSpacingMmX10_{154};
+  std::atomic<uint16_t> minDurationMs_{120};
+  std::atomic<bool> stillOnly_{true};
   std::atomic<bool> cfgDirty_{true};
+  std::atomic<bool> moving_{false};  // App task -> audio task
 
   std::atomic<float> rmsL_{0.0f};
   std::atomic<float> rmsR_{0.0f};
@@ -122,6 +145,8 @@ class AudioService {
   std::atomic<bool> breathRecognized_{false};
   std::atomic<bool> breathLatch_{false};
   std::atomic<float> triggerLevel_{0.0f};
+  std::atomic<float> coherence_{0.0f};
+  std::atomic<uint8_t> breathStatus_{0};
 
   // Chunk handoff (audio task -> App task).
   portMUX_TYPE chunkMux_ = portMUX_INITIALIZER_UNLOCKED;
@@ -137,8 +162,7 @@ class AudioService {
   float activeDbfs_ = 0.0f;
   AudioDecimator decim_;
   AudioLevelWindow window_;
-  Biquad hpL_, lpL_, hpR_, lpR_;
-  bool bpfActive_ = true;
+  AudioFrontEnd frontEnd_;
   bool rawStreamActive_ = false;
   uint8_t detectorPhase_ = 0;
 };

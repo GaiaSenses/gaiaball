@@ -20,8 +20,8 @@ constexpr const char *kKeyPin = "pin";
 constexpr const char *kKeyMount = "mount";
 constexpr const char *kKeyVer = "ver";
 constexpr const char *kTag = "cfg";
-// Worst-case tlvSerialize output is ~240 B (58 serialized registers, incl. the 24-byte
-// magnetometer calibration record); headroom for new ids.
+// tlvSerialize output (v10, measured): 282 B with the factory name, 291 B with a 16-char
+// name (71 records, incl. the 24-byte magnetometer calibration); headroom for new ids.
 constexpr size_t kTlvBufCap = 384;
 Preferences g_prefs;
 
@@ -56,9 +56,10 @@ bool ConfigStore::begin() {
     uint8_t buf[kTlvBufCap];
     g_prefs.getBytes(kKeyTlv, buf, tlvLen);
     const size_t applied = tlvApplyLenient(cfg_, buf, tlvLen);
-    // Saved before v9 (any value): load as auto, so the first boot re-detects the IMU.
-    cfg_.imuChip = migrateImuChip(cfg_.imuChip, g_prefs.getUChar(kKeyVer, 0));
-    GB_LOGI(kTag, "loaded from NVS (%u TLV records)", (unsigned)applied);
+    const uint8_t storedVer = g_prefs.getUChar(kKeyVer, 0);
+    // Band Q (v9) and IMU choice (v11, any older value loads as auto): see GaiaConfig.h.
+    migrateStoredConfig(cfg_, storedVer);
+    GB_LOGI(kTag, "loaded from NVS (%u TLV records, schema v%u)", (unsigned)applied, (unsigned)storedVer);
   } else {
     GB_LOGI(kTag, "no stored config; using defaults");
   }
