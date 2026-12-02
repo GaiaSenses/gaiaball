@@ -62,6 +62,17 @@ void App::begin() {
   if (!ble_.begin(store_, gate_)) GB_LOGE(kTag, "BLE init failed");
 
   if (!imu_.begin(store_)) GB_LOGE(kTag, "IMU not available");
+  // Auto resolves once: the chip it found becomes the stored choice, so the next boots
+  // drive it directly (and a ball updated from older firmware, which loads as auto,
+  // ends up with its real chip saved). Same validated path as a write from the app.
+  uint8_t detected = 0;
+  if (detectedImuToSave(imu_.bootSelection(), imu_.activeChip(), detected)) {
+    const uint8_t rec[] = {0x34, 1, detected};
+    if (store_.applyTlv(rec, sizeof rec) && store_.save())
+      GB_LOGI(kTag, "auto-detected IMU saved (imuChip %u)", (unsigned)detected);
+    else
+      GB_LOGE(kTag, "could not save the auto-detected IMU; auto runs again next boot");
+  }
   // The one writer of the read-only imuDetected register (TLV 0x35): what was selected
   // at boot, the chip actually driven (what auto-detection found) and whether it came up,
   // which is how the app tells "IMU off" from "chip missing" and names the chip in use.

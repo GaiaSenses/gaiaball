@@ -1,5 +1,6 @@
 // A fake register map for ?demo=1, so the configuration panel (status strip, "na bola" marks,
-// Aplicar (n)) can be tried without a ball. Factory defaults: automático, which found an ICM-20948.
+// Aplicar (n)) can be tried without a ball. Factory defaults, after the first boot: automático found
+// an ICM-20948 and saved it as the IMU choice.
 import { CONFIG_FIELDS, FIELD_DEFAULTS, toWireRegs } from './panels/config-panel.ts';
 import { decodeTlv, encodeTlv, TLV, type TlvWrite } from './protocol/tlv.ts';
 
@@ -14,7 +15,7 @@ export function demoConfigRegs(): Map<number, DataView> {
   const regs: TlvWrite[] = [];
   for (const f of CONFIG_FIELDS) {
     const d = FIELD_DEFAULTS.get(f.id);
-    if (d !== undefined) regs.push({ id: f.id, value: d });
+    if (d !== undefined) regs.push({ id: f.id, value: f.id === TLV.imuChip ? 1 : d });
   }
   const body = encodeTlv(toWireRegs(regs));
   const out = new Uint8Array(body.length + 6);

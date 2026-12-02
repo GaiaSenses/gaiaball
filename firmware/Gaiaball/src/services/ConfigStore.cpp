@@ -56,7 +56,7 @@ bool ConfigStore::begin() {
     uint8_t buf[kTlvBufCap];
     g_prefs.getBytes(kKeyTlv, buf, tlvLen);
     const size_t applied = tlvApplyLenient(cfg_, buf, tlvLen);
-    // Saved before v9: imuChip 0 was "not configured", the factory default then.
+    // Saved before v9 (any value): load as auto, so the first boot re-detects the IMU.
     cfg_.imuChip = migrateImuChip(cfg_.imuChip, g_prefs.getUChar(kKeyVer, 0));
     GB_LOGI(kTag, "loaded from NVS (%u TLV records)", (unsigned)applied);
   } else {

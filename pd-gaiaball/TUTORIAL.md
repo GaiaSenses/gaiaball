@@ -181,16 +181,17 @@ escolha a sua bola (o nome de fábrica é `Globo_1`, mas pode ter sido trocado) 
 
 ### Passo 5. Confira o sensor de movimento
 
-**A bola descobre sozinha, ao ligar, qual sensor de movimento (IMU) tem dentro.** O mesmo
-programa da bola serve para dois modelos de sensor, e o campo **IMU** já vem de fábrica em
-**automático**. Não precisa configurar nada: só confira. Sem o sensor, só chegam ao Pd os
-dados de CO₂: nada de movimento, microfones, sopro ou globo.
+**A bola descobre sozinha qual sensor de movimento (IMU) tem dentro.** O mesmo programa da
+bola serve para dois modelos de sensor. Na primeira vez que a bola liga com este programa
+(nova, ou recém-atualizada), ela procura o sensor, acha o modelo e grava a escolha: o campo
+**IMU** passa a mostrar o modelo encontrado. Não precisa configurar nada: só confira. Sem o
+sensor, só chegam ao Pd os dados de CO₂: nada de movimento, microfones, sopro ou globo.
 
 - O jeito mais fácil é a linha no topo do painel **Configuração**, que deve dizer
-  "Valores lidos da bola às HH:MM:SS · IMU em uso: ICM-20948, detectado automaticamente"
-  (ou "GY-91 (MPU-9250 ou MPU-6500), detectado automaticamente").
+  "Valores lidos da bola às HH:MM:SS · IMU em uso: ICM-20948" (ou "GY-91 (MPU-9250 ou
+  MPU-6500)"). Logo depois da detecção, ela acrescenta ", detectado automaticamente".
 - Em **Configuração → Avançado → Métricas**, a linha **Estado do IMU** deve dizer
-  `automático: ICM-20948 ok` (ou `automático: GY-91 (MPU-9250 ou MPU-6500) ok`).
+  `ICM-20948 ok` (ou `automático: ICM-20948 ok`, logo depois da detecção).
 
 Se a linha do topo disser **nenhum IMU detectado**, a bola não achou sensor nenhum ao
 ligar: desligue e ligue a bola de novo e, se continuar, confira com quem montou a bola. Se
@@ -202,13 +203,14 @@ disser **desligado**, alguém desligou o sensor na configuração. Para voltar a
    config-app mostra a resposta da bola: **Desbloqueada** (pode seguir) ou **PIN
    incorreto**. O desbloqueio vale até desconectar: se a bola reiniciar, desbloqueie de novo.
 2. No painel **Configuração**, aba **Básico**, campo **IMU** (no grupo *Aquisição*),
-   escolha **automático** (ou o modelo do sensor; na dúvida, pergunte a quem montou a bola).
+   escolha **automático** para a bola procurar de novo (ou o modelo do sensor; na dúvida,
+   pergunte a quem montou a bola).
 3. Clique em **Aplicar**. A config-app envia, confere e grava na bola ("Aplicado,
    verificado e salvo no dispositivo"). Aparece o aviso *"A troca de IMU só vale depois de
    reiniciar a bola."*
 4. Clique em **Reiniciar agora** e confirme. A conexão cai; isso é normal.
 5. Com a bola parada na superfície, clique em **Conectar** de novo e confira a linha do
-   topo outra vez.
+   topo outra vez. No automático, a bola grava o modelo que achou.
 
 A escolha fica gravada na bola: você não precisa repetir isto.
 

@@ -93,6 +93,16 @@ const IMU_AUTO = 3;
 const chipInUse = (detected: number): number => (detected >> 4) & 0x03;
 
 /**
+ * True when `selected` is what the ball runs since boot: the same selection, or, after a boot in
+ * automático, the chip it found (the ball saves that chip as 0x34, so the form reads it back
+ * while 0x35 still says automático).
+ */
+const bootMatches = (selected: number, detected: number): boolean => {
+  const boot = detected & 0x03, chip = chipInUse(detected);
+  return boot === selected || (boot === IMU_AUTO && chip !== 0 && selected === chip);
+};
+
+/**
  * Chip whose DLPF cut-offs the labels show: the selection, or, in automático, the chip the ball
  * reports in use (0x35 bits 4-5), unknown (0) until a read brings it.
  */
@@ -104,14 +114,14 @@ export function dlpfChip(cfg: Map<number, unknown>): number {
 }
 
 /**
- * True while a reboot is needed for the IMU choice to take effect. The reference is the chip in
- * force at boot (imuDetected bits 0-1) when known, because after Aplicar the stored value already
- * equals the selection yet the running firmware still drives the old chip; before the first
- * imuDetected it falls back to the value read from the device.
+ * True while a reboot is needed for the IMU choice to take effect. The reference is what runs since
+ * boot (imuDetected: the selection, or the chip automático found and saved) when known, because
+ * after Aplicar the stored value already equals the selection yet the running firmware still drives
+ * the old chip; before the first imuDetected it falls back to the value read from the device.
  */
 export function imuRebootPending(selected: number, readChip: number | undefined, detected: number | undefined): boolean {
-  const ref = detected !== undefined ? detected & 0x03 : readChip;
-  return ref !== undefined && selected !== ref;
+  if (detected !== undefined) return !bootMatches(selected, detected);
+  return readChip !== undefined && selected !== readChip;
 }
 
 /**
@@ -124,7 +134,7 @@ export function imuStatusText(detected: number | undefined, selected: number): s
     return `${IMU_NAMES[selected] ?? '?'} selecionado`;
   }
   const boot = detected & 0x03, found = (detected & 0x04) !== 0, chip = chipInUse(detected);
-  if (boot !== selected) return 'trocado, aguardando reinício';
+  if (!bootMatches(selected, detected)) return 'trocado, aguardando reinício';
   if (boot === 0) return IMU_NAMES[0];
   if (boot === IMU_AUTO) {
     if (chip === 0) return 'automático: nenhum IMU encontrado';
@@ -156,7 +166,7 @@ const GROUPS: Group[] = [
   { title: 'Aquisição', fields: [
     { id: TLV.imuChip, label: 'IMU', kind: 'select',
       options: [IMU_AUTO, 1, 2, 0].map((i): [number, string] => [i, IMU_NAMES[i]]),
-      info: 'Qual chip de movimento está soldado nesta bola. O mesmo firmware serve aos dois (ICM-20948 ou GY-91). Em “automático”, o padrão de fábrica, a bola descobre sozinha no boot qual dos dois está ligado, e a linha “IMU em uso” mostra o que ela encontrou. Alguns GY-91 vêm com um MPU-6500 no lugar do MPU-9250: o automático reconhece os dois e, se for escolher à mão, escolha GY-91 do mesmo jeito, que ele funciona igual com a orientação de 6 eixos que este app usa. Escolha um chip à mão só se a detecção errar; nesse caso a bola procura apenas aquele chip. “Desligado” deixa a bola sem IMU (sem procurar nada no barramento). Trocar só vale depois de REINICIAR a bola (o barramento é inicializado uma vez, no boot). Sem unidade.' },
+      info: 'Qual chip de movimento está soldado nesta bola. O mesmo firmware serve aos dois (ICM-20948 ou GY-91). Em “automático”, o padrão de fábrica, a bola descobre sozinha no boot qual dos dois está ligado e grava o chip encontrado: daí em diante este campo mostra o chip, e a linha “IMU em uso” diz que ele foi detectado automaticamente. Escolher “automático” de novo faz a bola detectar outra vez no próximo boot (útil se o sensor for trocado). Ao receber este firmware, toda bola volta ao automático uma vez. Alguns GY-91 vêm com um MPU-6500 no lugar do MPU-9250: o automático reconhece os dois e, se for escolher à mão, escolha GY-91 do mesmo jeito, que ele funciona igual com a orientação de 6 eixos que este app usa. Escolha um chip à mão só se a detecção errar; nesse caso a bola procura apenas aquele chip. “Desligado” deixa a bola sem IMU (sem procurar nada no barramento). Trocar só vale depois de REINICIAR a bola (o barramento é inicializado uma vez, no boot). Sem unidade.' },
     { id: TLV.imuNotifyHz, label: 'Taxa (Hz)', kind: 'number', min: 10, max: 200,
       info: 'Quantas amostras de orientação a bola envia por segundo via BLE; também reconfigura a amostragem da IMU. Unidade: hertz (Hz), de 10 a 200.' },
     { id: TLV.gyroFsSel, label: 'Faixa do giroscópio', kind: 'select',

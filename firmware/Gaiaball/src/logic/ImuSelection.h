@@ -6,8 +6,9 @@
 namespace gaia {
 
 // What the operator stored in TLV 0x34 (imuChip). Auto, the factory default, probes the
-// bus at boot and drives whichever of the two supported chips answers; the manual
-// choices stay for a ball where detection must be overridden, and Off for one with no IMU.
+// bus at boot, drives whichever of the two supported chips answers and saves it as the
+// choice (detectedImuToSave); the manual choices stay for a ball where detection must be
+// overridden, and Off for one with no IMU.
 enum class ImuSelection : uint8_t { Off = 0, Icm20948 = 1, Mpu9250 = 2, Auto = 3 };
 
 // Stored byte -> selection. Out of range (a corrupt blob: the codec refuses it on write)
@@ -36,15 +37,25 @@ inline ImuProbePlan imuProbePlan(ImuSelection sel) {
   }
 }
 
-// First NVS schema (ConfigStore "ver") in which 0x34 = 0 means an explicit "off".
+// Auto resolves once: after a boot in auto that found a chip, that chip becomes the stored
+// choice (TLV 0x34 = 1 or 2), so the next boots drive it directly and the app shows it.
+// True with `chip` set when there is something to save; false (and `chip` untouched) for
+// a manual choice, off, or auto that found nothing (auto stays and probes again).
+inline bool detectedImuToSave(ImuSelection bootSelection, ImuChip active, uint8_t &chip) {
+  if (bootSelection != ImuSelection::Auto || active == ImuChip::None) return false;
+  chip = static_cast<uint8_t>(active);
+  return true;
+}
+
+// First NVS schema (ConfigStore "ver") written by firmware that knows auto-detection.
 constexpr uint8_t kImuAutoSchema = 9;
 
-// Up to schema 8, imuChip = 0 meant "not configured", the factory default of that time,
-// never a choice. Auto is the factory default now, so a blob saved then loads as Auto.
-// A chip someone picked stays picked.
+// A ball that receives this firmware re-detects its IMU on the first boot, whatever it
+// had saved before (0 "not configured", or a chip picked by hand): every value stored
+// under an older schema loads as Auto, and detectedImuToSave() then stores the chip
+// found. Values saved from schema 9 on (off, a chip, auto) are kept.
 inline uint8_t migrateImuChip(uint8_t stored, uint8_t storedSchema) {
-  return storedSchema < kImuAutoSchema && stored == 0 ? static_cast<uint8_t>(ImuSelection::Auto)
-                                                      : stored;
+  return storedSchema < kImuAutoSchema ? static_cast<uint8_t>(ImuSelection::Auto) : stored;
 }
 
 }  // namespace gaia

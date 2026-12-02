@@ -283,12 +283,19 @@ describe('IMU automático', () => {
 
   it('labels the DLPF with the cut-offs of the chip the ball detected', () => {
     client.status(true);
-    client.config(); // demo ball: automático, ICM-20948 found (0x35 = 0x1F)
+    client.config(); // demo ball: automático found an ICM-20948 (0x35 = 0x1F) and saved it
     expect(dlpfLabels()).toContain('51,2 Hz');
-    const gy91 = demoConfigRegs();
+    const gy91 = ballRegs([{ id: TLV.imuChip, value: 3 }]); // still automático (e.g. the save failed)
     gy91.set(TLV.imuDetected, new DataView(Uint8Array.of(0x27).buffer)); // automático, GY-91 found
     client.config(gy91);
     expect(dlpfLabels()).toContain('41 Hz');
     expect(dlpfLabels()).not.toContain('51,2 Hz');
+  });
+
+  it('asks for no reboot when the ball saved the chip automático found', () => {
+    client.status(true);
+    client.config(); // 0x34 = 1 (saved), 0x35 = automático at boot, ICM-20948 in use
+    expect(q('[data-el=imu-reboot]').hidden).toBe(true);
+    expect(q<HTMLSelectElement>(`[data-reg="${TLV.imuChip}"]`).value).toBe('1');
   });
 });
