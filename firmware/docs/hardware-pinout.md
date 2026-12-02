@@ -59,10 +59,17 @@ not be used).
    | `GY-91` | MPU-9250 + AK8963 (+ BMP280 at 0x76, unread) | `0x71` at `0x75` | future production |
    | `GY-91` with an MPU-6500 | MPU-6500, **no magnetometer** (+ BMP280 at 0x76, unread) | `0x70` at `0x75` | a team-built ball, 2026-11-26 |
 
-   One firmware drives both. The two are **not** told apart by auto-detection: the
-   operator selects the chip in the config-app (TLV `0x34`, `imuChip`), and a
-   factory-fresh ball leaves the IMU **off** (`0` = unconfigured) until someone does.
-   Changing the selection takes effect after a reboot. Wiring is the same I2C-only
+   One firmware drives both, and by default it tells them apart itself: a
+   factory-fresh ball has `imuChip` (TLV `0x34`) = 3, "automatic", and at boot it
+   reads `WHO_AM_I` at `0x75` first (`0x70`/`0x71`/`0x73` = MPU family; a read-only
+   probe, and the ICM-20948 answers `0x48` there), then selects bank 0 and reads
+   `0x00` (`0xEA` = ICM-20948). The read-only probe goes first because the ICM probe
+   writes `REG_BANK_SEL` (`0x7F`), a register the MPU does not have. The operator can
+   still force one chip (1 = ICM-20948, 2 = GY-91; then only that chip is probed) or
+   turn the IMU off (0) in the config-app. The chip found is reported in `imuDetected`
+   (TLV `0x35`, bits 4-5). Changing the selection takes effect after a reboot.
+   Until 2026-12-02 there was no detection: `0` meant "unconfigured" and was the
+   factory default; a config saved that way loads as automatic (NVS schema 9). Wiring is the same I2C-only
    arrangement for both (NCS unconnected, SCL/SDA on 22/21, AD0/SDO low -> 0x68); the
    magnetometer sits at 0x0C on both (pass-through / bypass).
 
@@ -70,7 +77,7 @@ not be used).
    instead of the MPU-9250 (evidence, 2026-11-26: a team-built ball read a stable
    `WHO_AM_I = 0x70` at `0x75`). The MPU-9250 is an MPU-6500 plus an AK8963 in one
    package, so the accel/gyro registers, ranges and DLPF table are identical and the
-   same driver runs it under the same selection (`imuChip = 2`); there is simply no
+   same driver runs it (automatic finds it, or `imuChip = 2` forces it); there is simply no
    magnetometer, so such a ball **only runs Quat6** (heading relative to power-on, slow
    drift) and reports `imuDetected` bit 3 clear. Before 2026-11-26 the firmware rejected
    `0x70` and left that ball with the IMU "selected, not found".

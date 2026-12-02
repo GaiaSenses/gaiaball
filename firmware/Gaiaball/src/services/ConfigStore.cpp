@@ -4,8 +4,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "../logic/ImuSelection.h"
 #include "../logic/TlvCodec.h"
 #include "Logger.h"
+
+static_assert(gaia::kConfigSchemaVersion >= gaia::kImuAutoSchema,
+              "save() must stamp a schema in which imuChip 0 means off");
 
 namespace gaia {
 
@@ -52,6 +56,8 @@ bool ConfigStore::begin() {
     uint8_t buf[kTlvBufCap];
     g_prefs.getBytes(kKeyTlv, buf, tlvLen);
     const size_t applied = tlvApplyLenient(cfg_, buf, tlvLen);
+    // Saved before v9: imuChip 0 was "not configured", the factory default then.
+    cfg_.imuChip = migrateImuChip(cfg_.imuChip, g_prefs.getUChar(kKeyVer, 0));
     GB_LOGI(kTag, "loaded from NVS (%u TLV records)", (unsigned)applied);
   } else {
     GB_LOGI(kTag, "no stored config; using defaults");

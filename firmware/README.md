@@ -32,8 +32,8 @@ Toolchain versions are pinned: **ESP32 Arduino core 2.0.17** and **NimBLE-Arduin
 (ICM-20948 + AK09916, or GY-91's MPU-9250 + AK8963) are register-level code in
 `src/services/Icm20948.*` and `src/services/Mpu9250.*` behind one `ImuDriver` interface
 — no external IMU library, no DMP; the fusion runs on the ESP32 (`src/logic/Ahrs.*`,
-host-tested). The driver is picked at boot from TLV `0x34`; a factory-fresh ball leaves
-the IMU off until it is configured.
+host-tested). The driver is picked at boot from TLV `0x34`; a factory-fresh ball is on
+"automatic" and probes the bus to find which of the two chips is fitted.
 
 ### PlatformIO (recommended)
 
@@ -157,8 +157,11 @@ config write that lands both LED functions on the same GPIO is rejected atomical
 - The IMU is **either** a `GY-ICM20948V2` module (ICM-20948 + AK09916 mag; the ball in
   hand) **or** a GY-91 (MPU-9250 + AK8963 mag + BMP280 barometer; future units; some
   GY-91 boards carry an MPU-6500 instead, which has no magnetometer and so runs Quat6
-  only, under the same selection); the operator picks the chip in the config-app (TLV `0x34`, reboot to apply, default
-  "unconfigured" = IMU off). The drivers are register-level
+  only, under the same selection). By default (TLV `0x34` = 3, "automatic") the ball
+  finds the chip itself at boot: it reads `WHO_AM_I` at `0x75` (MPU family, read-only
+  probe) and then `0xEA` at `0x00` (ICM-20948, after selecting bank 0). The config-app
+  can also force one chip, or turn the IMU off; any change applies after a reboot. The
+  drivers are register-level
   (`src/services/Icm20948.*`, `src/services/Mpu9250.*`); the fusion is the revised
   Madgwick filter (`src/logic/Ahrs.*`) with acceleration and magnetic rejection, fed by
   a gyro-bias tracker whose rest detector works at any zero-rate offset
@@ -494,8 +497,8 @@ persisted only by command `0x11`. Full table with types: [`docs/protocol.md`](do
 | `0x28` | co2EmaAlphaX1000 (1000 = off) | 1000 |
 | `0x29`–`0x2A` | CO2 trigger flag: co2TriggerPpm (400–10000), co2TriggerHystPpm (0–2000) | 1200, 50 |
 | `0x30`–`0x32` | sound LED pin, CO2 LED pin (pins distinct), co2AlertPpm | 2, 4, 2000 |
-| `0x34` | imuChip (0 unconfigured / IMU off, 1 ICM-20948, 2 GY-91: MPU-9250, or MPU-6500 with no magnetometer; reboot to apply) | 0 |
-| `0x35` | imuDetected — **read-only**, first record of every config read; never write it | — |
+| `0x34` | imuChip (0 IMU off, 1 ICM-20948, 2 GY-91: MPU-9250, or MPU-6500 with no magnetometer, 3 automatic: detect at boot; reboot to apply) | 3 |
+| `0x35` | imuDetected — **read-only**, first record of every config read (selection at boot, chip found, chip in use); never write it | — |
 | `0x37` | unlockState — **read-only**, right after `0x35` in every config read: this connection's PIN state (0 locked, 1 unlocked, 2 locked out); never write it | — |
 | `0x36` | magAxisRemap (0–23, applied live; changing it invalidates a `0x1E` calibration) | 8 |
 | `0x40` | bleName (≤16 chars) | `Globo_1` |

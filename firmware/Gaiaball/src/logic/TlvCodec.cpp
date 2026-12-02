@@ -52,7 +52,7 @@ constexpr Reg kRegs[] = {
     {0x2F, Kind::U16, 5, 200},        // audioWindowMs
     {0x30, Kind::U8, 0, kMaxGpio},    {0x31, Kind::U8, 0, kMaxGpio},
     {0x32, Kind::U16, 0, kAnyU16},
-    {0x34, Kind::U8, 0, 2},           {0x36, Kind::U8, 0, 23},
+    {0x34, Kind::U8, 0, 3},           {0x36, Kind::U8, 0, 23},
     {0x40, Kind::Str, 0, 0},
     {kTlvPin, Kind::Pin, 0, 0},       {0x50, Kind::U8, 0, 1},
     // Globe navigation (v9).

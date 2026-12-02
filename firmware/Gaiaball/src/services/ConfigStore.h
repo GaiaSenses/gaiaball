@@ -13,7 +13,8 @@ namespace gaia {
 // Informational only since v6: the config is persisted as TLV (stable register ids,
 // unknown/invalid records skipped on load), so a schema bump no longer discards the
 // stored config — new fields simply load their defaults.
-constexpr uint8_t kConfigSchemaVersion = 8;  // v6: TLV persistence; v7: imuChip, magAxisRemap; v8: breath detector in dB, 0x15 retired
+// One exception: ConfigStore::begin() reads the stored "ver" to migrate imuChip (v9).
+constexpr uint8_t kConfigSchemaVersion = 9;  // v6: TLV persistence; v7: imuChip, magAxisRemap; v8: breath detector in dB, 0x15 retired; v9: imuChip 3 = auto (the default), 0 = off
 
 // Threading: internally locked for applyTlv/serializeTlv/save/factoryReset/setMountQuat
 // (callable from BLE and App tasks; the mutex is created in begin(), before which the

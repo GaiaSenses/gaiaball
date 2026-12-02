@@ -739,7 +739,7 @@ velocidade dele mesmo nunca conseguiria fazê-lo partir de novo.
   | 50 | 200 | 1 | 50 |
 
 - ***Keepalive*.** Quando `navMode = 0`, ou quando nenhuma amostra do IMU chegou há mais de
-  **500 ms** (IMU não configurado, sensor travado, ou ainda nenhuma amostra desde o boot), a
+  **500 ms** (IMU desligado ou não encontrado, sensor travado, ou ainda nenhuma amostra desde o boot), a
   bola manda **1 vez por segundo** um pacote com `valid = 0`, `mode` = o modo atual e todos
   os campos de pose zerados. Como todo pacote de navegação, ele só sai se alguém assina a
   característica 6.
@@ -971,8 +971,8 @@ e [`GaiaConfig.h`](https://github.com/GaiaSenses/gaiaball/blob/main/firmware/Gai
 | `0x1C` | `oneEuroBetaX1000` | u16 | 0–10000 | 20 | Inclinação do corte do 1-euro, × 1000 |
 | `0x1D` | `accelHampelKX10` | u8 | 0–100 | 0 | Filtro de picos na aceleração, k × 10; 0 = desligado |
 | `0x1E` | `magCal` | 12 × i16 (24 B) | diagonal ≠ 0 | identidade | Calibração do magnetômetro: *hard iron* x, y, z em 0,1 µT, depois a matriz *soft iron* por linhas em 1/4096. Padrão: `0, 0, 0` + `4096, 0, 0, 0, 4096, 0, 0, 0, 4096` |
-| `0x34` | `imuChip` | u8 | 0–2 | 0 | Qual IMU está montado: 0 nenhum (IMU desligado), 1 ICM-20948, 2 GY-91 (MPU-9250, ou o MPU-6500 que alguns GY-91 trazem: sem magnetômetro, só Quat6). Vale depois de reiniciar |
-| `0x35` | `imuDetected` | u8 | **só leitura** | — | Bits 0–1: o `imuChip` em vigor no boot; bit 2 (`0x04`): sensor encontrado; bit 3 (`0x08`): magnetômetro respondeu |
+| `0x34` | `imuChip` | u8 | 0–3 | 3 | Qual IMU está montado: 0 desligado (a bola nem procura), 1 ICM-20948, 2 GY-91 (MPU-9250, ou o MPU-6500 que alguns GY-91 trazem: sem magnetômetro, só Quat6), 3 automático (o padrão de fábrica: a bola descobre o chip no boot). Escolhido um chip à mão, a bola procura só ele. Vale depois de reiniciar |
+| `0x35` | `imuDetected` | u8 | **só leitura** | — | Bits 0–1: o `imuChip` em vigor no boot (3 = automático); bit 2 (`0x04`): sensor encontrado; bit 3 (`0x08`): magnetômetro respondeu; bits 4–5: o chip em uso (1 ICM-20948, 2 GY-91, 0 nenhum), que é como o automático diz o que achou |
 | `0x37` | `unlockState` | u8 | **só leitura** | — | O PIN da conexão que está lendo: 0 travada, 1 destravada, 2 bloqueada por 30 s (5 PINs errados). Leia logo depois do `0x20` para confirmar o PIN |
 | `0x36` | `magAxisRemap` | u8 | 0–23 | 8 | Remapeamento dos eixos do magnetômetro (8 = `+Y +X −Z`); mudar invalida a calibração `0x1E` |
 
@@ -1970,8 +1970,9 @@ A bola manda um pacote a cada N amostras do IMU, com N inteiro: com `imuNotifyHz
 passa da taxa do IMU.
 
 **Só chega o *keepalive* (`valid` = 0) da navegação.**
-`navMode` está em 0, ou não há amostras do IMU. Depois de um `0x12` (padrão de fábrica) o
-`imuChip` volta a 0, o que desliga o IMU: configure o `0x34` e reinicie (`0x13`).
+`navMode` está em 0, ou não há amostras do IMU. Leia o `0x35`: bits 0–1 em 0 = IMU
+desligado (ponha o `0x34` em 3, automático, e reinicie com `0x13`); bit 2 em 0 = o chip não
+foi encontrado no boot (com o automático, bits 4–5 em 0: nenhum chip respondeu).
 
 **Um terceiro programa não consegue conectar.**
 A bola aceita no máximo duas centrais ao mesmo tempo (por exemplo, o site e a config-app).

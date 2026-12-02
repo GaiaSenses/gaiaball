@@ -60,9 +60,10 @@ struct GaiaConfig {
   // 1..1000 = alpha*1000 (smaller = smoother).
   uint16_t accelLpAlphaX1000 = 0;
 
-  // IMU chip on this ball (TLV 0x34): 0 = not configured (IMU stays off, a legitimate
-  // state), 1 = ICM-20948, 2 = GY-91 / MPU-9250. Takes effect at the next boot.
-  uint8_t imuChip = 0;
+  // IMU chip on this ball (TLV 0x34, logic/ImuSelection.h): 0 = off, 1 = ICM-20948,
+  // 2 = GY-91 (MPU-9250 or MPU-6500), 3 = automatic (the factory default: the bus is
+  // probed at boot). Takes effect at the next boot.
+  uint8_t imuChip = 3;
   // Magnetometer axis remap (TLV 0x36): index into the 24 proper signed permutations of
   // logic/MagAxisRemap.h. The default reproduces the existing {+Y, +X, -Z} mapping.
   uint8_t magAxisRemap = kMagRemapDefault;

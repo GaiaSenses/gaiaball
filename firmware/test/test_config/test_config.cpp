@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstring>
 #include "../../Gaiaball/src/logic/GaiaConfig.h"
+#include "../../Gaiaball/src/logic/ImuSelection.h"
 #include "../../Gaiaball/src/logic/ImuStatus.h"
 #include "../../Gaiaball/src/logic/MagAxisRemap.h"
 #include "../../Gaiaball/src/logic/MagCalibration.h"
@@ -474,10 +475,54 @@ static size_t tlvSerializeWithout(const GaiaConfig &c, uint8_t *out, size_t cap,
   return w;
 }
 
-void test_default_config_has_no_imu_selected(void) {
+void test_default_config_detects_the_imu(void) {
   GaiaConfig c;
-  TEST_ASSERT_EQUAL_UINT8(0, c.imuChip);
+  TEST_ASSERT_EQUAL_UINT8(3, c.imuChip);  // the factory ball probes the bus at boot
+  TEST_ASSERT_EQUAL(ImuSelection::Auto, imuSelectionFromConfig(c.imuChip));
   TEST_ASSERT_EQUAL_UINT8(kMagRemapDefault, c.magAxisRemap);
+}
+
+void test_imu_selection_from_stored_byte(void) {
+  TEST_ASSERT_EQUAL(ImuSelection::Off, imuSelectionFromConfig(0));
+  TEST_ASSERT_EQUAL(ImuSelection::Icm20948, imuSelectionFromConfig(1));
+  TEST_ASSERT_EQUAL(ImuSelection::Mpu9250, imuSelectionFromConfig(2));
+  TEST_ASSERT_EQUAL(ImuSelection::Auto, imuSelectionFromConfig(3));
+  // Out of range (only a corrupt blob: the codec refuses it) means off, not a guess.
+  TEST_ASSERT_EQUAL(ImuSelection::Off, imuSelectionFromConfig(4));
+  TEST_ASSERT_EQUAL(ImuSelection::Off, imuSelectionFromConfig(0xFF));
+}
+
+void test_probe_plan_auto_tries_the_mpu_family_first(void) {
+  // The MPU probe only READS WHO_AM_I (0x75); the ICM probe WRITES REG_BANK_SEL (0x7F)
+  // first, a register the MPU does not have. Read-only probe first.
+  const ImuProbePlan p = imuProbePlan(ImuSelection::Auto);
+  TEST_ASSERT_EQUAL_UINT8(2, p.count);
+  TEST_ASSERT_EQUAL(ImuChip::Mpu9250, p.chips[0]);
+  TEST_ASSERT_EQUAL(ImuChip::Icm20948, p.chips[1]);
+}
+
+void test_probe_plan_manual_choice_tries_only_that_chip(void) {
+  const ImuProbePlan icm = imuProbePlan(ImuSelection::Icm20948);
+  TEST_ASSERT_EQUAL_UINT8(1, icm.count);
+  TEST_ASSERT_EQUAL(ImuChip::Icm20948, icm.chips[0]);
+  const ImuProbePlan mpu = imuProbePlan(ImuSelection::Mpu9250);
+  TEST_ASSERT_EQUAL_UINT8(1, mpu.count);
+  TEST_ASSERT_EQUAL(ImuChip::Mpu9250, mpu.chips[0]);
+  TEST_ASSERT_EQUAL_UINT8(0, imuProbePlan(ImuSelection::Off).count);  // bus untouched
+}
+
+void test_imu_chip_saved_as_unconfigured_before_v9_becomes_auto(void) {
+  // Up to schema 8, 0 was "not configured": the factory default of that time, never a
+  // choice. Auto is the factory default now, so it takes that place.
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 8));
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 7));
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 0));  // no "ver" key at all
+  // A chip someone picked stays picked.
+  TEST_ASSERT_EQUAL_UINT8(1, migrateImuChip(1, 8));
+  TEST_ASSERT_EQUAL_UINT8(2, migrateImuChip(2, 8));
+  // From schema 9 on, 0 is an explicit "off" and stays off.
+  TEST_ASSERT_EQUAL_UINT8(0, migrateImuChip(0, kImuAutoSchema));
+  TEST_ASSERT_EQUAL_UINT8(9, kImuAutoSchema);
 }
 
 void test_imu_chip_out_of_range_rejects_whole_write(void) {
@@ -486,7 +531,7 @@ void test_imu_chip_out_of_range_rejects_whole_write(void) {
   TEST_ASSERT_EQUAL_UINT8(50, c.imuNotifyHz);
   // Invalid 0x34 FIRST, valid 0x02 (imuNotifyHz=100) AFTER: all-or-nothing means the
   // valid record must not have been applied either.
-  const uint8_t buf[] = {0x34, 1, 3, 0x02, 1, 100};
+  const uint8_t buf[] = {0x34, 1, 4, 0x02, 1, 100};
   TEST_ASSERT_FALSE(tlvApply(c, buf, sizeof(buf)));
   TEST_ASSERT_EQUAL_UINT8(1, c.imuChip);
   TEST_ASSERT_EQUAL_UINT8(50, c.imuNotifyHz);
@@ -502,13 +547,13 @@ void test_mag_axis_remap_out_of_range_rejects_whole_write(void) {
 
 void test_imu_registers_accept_boundaries(void) {
   GaiaConfig c;
-  const uint8_t buf[] = {0x34, 1, 2, 0x36, 1, 23};
+  const uint8_t buf[] = {0x34, 1, 3, 0x36, 1, 23};
   TEST_ASSERT_TRUE(tlvApply(c, buf, sizeof(buf)));
-  TEST_ASSERT_EQUAL_UINT8(2, c.imuChip);
+  TEST_ASSERT_EQUAL_UINT8(3, c.imuChip);
   TEST_ASSERT_EQUAL_UINT8(23, c.magAxisRemap);
 }
 
-void test_pre_v7_blob_loads_as_unconfigured(void) {
+void test_pre_v7_blob_loads_as_auto(void) {
   GaiaConfig c;
   c.imuChip = 2;
   c.magAxisRemap = 5;
@@ -516,7 +561,7 @@ void test_pre_v7_blob_loads_as_unconfigured(void) {
   const size_t n = tlvSerializeWithout(c, buf, sizeof(buf), 0x34);
   GaiaConfig loaded;
   tlvApplyLenient(loaded, buf, n);
-  TEST_ASSERT_EQUAL_UINT8(0, loaded.imuChip);
+  TEST_ASSERT_EQUAL_UINT8(3, loaded.imuChip);
   TEST_ASSERT_EQUAL_UINT8(5, loaded.magAxisRemap);  // helper really kept the rest
 }
 
@@ -535,17 +580,27 @@ void test_roundtrip_preserves_both_new_registers(void) {
 // --- imuDetected (0x35): read-only, outside the codec table -------------------------
 
 void test_status_byte_encodes_boot_selection_and_found(void) {
-  TEST_ASSERT_EQUAL_UINT8(0x06, imuStatusByte(ImuChip::Mpu9250, true));  // 2 | kImuFound
-  TEST_ASSERT_EQUAL_UINT8(0x05, imuStatusByte(ImuChip::Icm20948, true));
-  TEST_ASSERT_EQUAL_UINT8(0x01, imuStatusByte(ImuChip::Icm20948, false));
-  TEST_ASSERT_EQUAL_UINT8(0x00, imuStatusByte(ImuChip::None, false));
+  // bits 0..1 selection at boot, bit 2 found, bit 3 magnetometer, bits 4..5 chip in use.
+  TEST_ASSERT_EQUAL_UINT8(0x26, imuStatusByte(ImuSelection::Mpu9250, ImuChip::Mpu9250, true));
+  TEST_ASSERT_EQUAL_UINT8(0x15, imuStatusByte(ImuSelection::Icm20948, ImuChip::Icm20948, true));
+  TEST_ASSERT_EQUAL_UINT8(0x01, imuStatusByte(ImuSelection::Icm20948, ImuChip::None, false));
+  TEST_ASSERT_EQUAL_UINT8(0x00, imuStatusByte(ImuSelection::Off, ImuChip::None, false));
   TEST_ASSERT_EQUAL_UINT8(0x04, kImuFound);
   // Bit 3: magnetometer found; independent of the other bits.
   TEST_ASSERT_EQUAL_UINT8(0x08, kImuMagFound);
-  TEST_ASSERT_EQUAL_UINT8(0x0D, imuStatusByte(ImuChip::Icm20948, true, true));
-  TEST_ASSERT_EQUAL_UINT8(0x0E, imuStatusByte(ImuChip::Mpu9250, true, true));
-  TEST_ASSERT_EQUAL_UINT8(0x05, imuStatusByte(ImuChip::Icm20948, true, false));
-  TEST_ASSERT_EQUAL_UINT8(0x00, imuStatusByte(ImuChip::None, false, false));
+  TEST_ASSERT_EQUAL_UINT8(0x1D, imuStatusByte(ImuSelection::Icm20948, ImuChip::Icm20948, true, true));
+  TEST_ASSERT_EQUAL_UINT8(0x2E, imuStatusByte(ImuSelection::Mpu9250, ImuChip::Mpu9250, true, true));
+  TEST_ASSERT_EQUAL_UINT8(0x00, imuStatusByte(ImuSelection::Off, ImuChip::None, false, false));
+}
+
+void test_status_byte_reports_what_auto_detection_found(void) {
+  TEST_ASSERT_EQUAL_UINT8(4, kImuInUseShift);
+  // Auto (3) with an ICM-20948 on the bus, magnetometer answering.
+  TEST_ASSERT_EQUAL_UINT8(0x1F, imuStatusByte(ImuSelection::Auto, ImuChip::Icm20948, true, true));
+  // Auto with a GY-91 carrying an MPU-6500 (no magnetometer).
+  TEST_ASSERT_EQUAL_UINT8(0x27, imuStatusByte(ImuSelection::Auto, ImuChip::Mpu9250, true));
+  // Auto and nothing answered: selection kept, no chip, found clear.
+  TEST_ASSERT_EQUAL_UINT8(0x03, imuStatusByte(ImuSelection::Auto, ImuChip::None, false));
 }
 
 void test_0x35_is_rejected_on_write(void) {
@@ -1076,6 +1131,7 @@ void test_default_serialized_length_fits_buffer() {
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_status_byte_encodes_boot_selection_and_found);
+  RUN_TEST(test_status_byte_reports_what_auto_detection_found);
   RUN_TEST(test_0x35_is_rejected_on_write);
   RUN_TEST(test_0x35_never_appears_in_serialized_config);
   RUN_TEST(test_serialized_config_leaves_room_for_status_record);
@@ -1083,11 +1139,15 @@ int main(int, char **) {
   RUN_TEST(test_status_records_need_room_for_both);
   RUN_TEST(test_0x37_is_rejected_on_write);
   RUN_TEST(test_0x37_never_appears_in_serialized_config);
-  RUN_TEST(test_default_config_has_no_imu_selected);
+  RUN_TEST(test_default_config_detects_the_imu);
+  RUN_TEST(test_imu_selection_from_stored_byte);
+  RUN_TEST(test_probe_plan_auto_tries_the_mpu_family_first);
+  RUN_TEST(test_probe_plan_manual_choice_tries_only_that_chip);
+  RUN_TEST(test_imu_chip_saved_as_unconfigured_before_v9_becomes_auto);
   RUN_TEST(test_imu_chip_out_of_range_rejects_whole_write);
   RUN_TEST(test_mag_axis_remap_out_of_range_rejects_whole_write);
   RUN_TEST(test_imu_registers_accept_boundaries);
-  RUN_TEST(test_pre_v7_blob_loads_as_unconfigured);
+  RUN_TEST(test_pre_v7_blob_loads_as_auto);
   RUN_TEST(test_roundtrip_preserves_both_new_registers);
   RUN_TEST(test_defaults_match_legacy);
   RUN_TEST(test_roundtrip);

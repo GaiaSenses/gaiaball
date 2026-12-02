@@ -30,22 +30,20 @@ constexpr float kMagCaptureLsbPerUt = 10.0f;
 uint8_t clampMode(uint8_t mode) { return mode == 1 ? 1 : 0; }
 uint8_t clampRate(uint8_t hz) { return hz < 10 ? 10 : (hz > 200 ? 200 : hz); }
 
-// Stored selection -> chip. Anything unexpected means "no IMU": better an IMU that is
-// visibly off, with the app able to fix it, than ten seconds of I2C retries against a
-// chip nobody claimed is there.
-ImuChip chipFromConfig(uint8_t stored) {
-  switch (stored) {
-    case 1: return ImuChip::Icm20948;
-    case 2: return ImuChip::Mpu9250;
-    default: return ImuChip::None;
-  }
-}
-
 const char *chipName(ImuChip chip) {
   switch (chip) {
     case ImuChip::Icm20948: return "ICM-20948 (GY-ICM20948V2)";
     case ImuChip::Mpu9250: return "GY-91 (MPU-9250/6500)";
     default: return "none";
+  }
+}
+
+const char *selectionName(ImuSelection sel) {
+  switch (sel) {
+    case ImuSelection::Icm20948: return chipName(ImuChip::Icm20948);
+    case ImuSelection::Mpu9250: return chipName(ImuChip::Mpu9250);
+    case ImuSelection::Auto: return "automatic";
+    default: return "off";
   }
 }
 
@@ -131,41 +129,50 @@ bool ImuService::begin(ConfigStore &store) {
   // Read once, kept for the whole run: the drivers are concrete members and imu_ picks
   // one of them, so the selection can change in NVS without ever changing under the
   // running IMU task.
-  bootChip_ = chipFromConfig(cfg.imuChip);
-  if (bootChip_ == ImuChip::None) {
-    // No bus init, no probe, no retries: the pins stay untouched. The queue and the
+  bootSelection_ = imuSelectionFromConfig(cfg.imuChip);
+  activeChip_ = ImuChip::None;
+  imu_ = nullptr;
+  imuOk_ = false;
+  const ImuProbePlan plan = imuProbePlan(bootSelection_);
+  if (plan.count == 0) {
+    // Off: no bus init, no probe, no retries: the pins stay untouched. The queue and the
     // (idling) task still exist, so every caller behaves as it does on a probe failure.
-    imu_ = nullptr;
-    imuOk_ = false;
     if (cfg.imuChip != 0) GB_LOGW(kTag, "unknown imuChip %u in config", (unsigned)cfg.imuChip);
-    GB_LOGI(kTag, "no IMU selected; configure it in the app");
+    GB_LOGI(kTag, "IMU off in the config");
     return false;
   }
-  imu_ = bootChip_ == ImuChip::Icm20948 ? static_cast<ImuDriver *>(&icm_)
-                                        : static_cast<ImuDriver *>(&mpu_);
-  GB_LOGI(kTag, "configured chip: %s, mag axes %s", chipName(bootChip_),
+  GB_LOGI(kTag, "IMU selection: %s, mag axes %s", selectionName(bootSelection_),
           magRemapLabel(cfg.magAxisRemap));
+  if (plan.count > 1)
+    GB_LOGI(kTag, "detecting: MPU family first, then ICM-20948 (a WHO_AM_I mismatch logged "
+                  "for the chip that is absent is expected)");
 
   Wire.begin(kSdaPin, kSclPin);
   Wire.setClock(kI2cHz);
 
-  bool found = false;
-  for (int attempt = 1; attempt <= kBeginAttempts; ++attempt) {
-    if (imu_->begin(Wire, kAd0Val)) {
-      found = true;
-      break;
+  for (int attempt = 1; attempt <= kBeginAttempts && imu_ == nullptr; ++attempt) {
+    for (uint8_t i = 0; i < plan.count; ++i) {
+      ImuDriver *driver = plan.chips[i] == ImuChip::Icm20948 ? static_cast<ImuDriver *>(&icm_)
+                                                             : static_cast<ImuDriver *>(&mpu_);
+      if (driver->begin(Wire, kAd0Val)) {
+        imu_ = driver;
+        activeChip_ = plan.chips[i];
+        break;
+      }
     }
+    if (imu_ != nullptr) break;
     GB_LOGW(kTag, "begin attempt %d/%d failed", attempt, kBeginAttempts);
     if (attempt < kBeginAttempts) delay(kBeginRetryMs);  // setup-time only
   }
-  if (!found) {
-    // The selected chip is not on the bus. Deliberately NOT a fallback to the other
-    // driver: a silent guess would hide a wrong setting, and the app can show the
-    // operator exactly this (TLV 0x35: selection kept, "found" bit clear).
-    GB_LOGE(kTag, "%s not found; IMU disabled", chipName(bootChip_));
-    imuOk_ = false;
+  if (imu_ == nullptr) {
+    // Nothing answered. A manual choice is deliberately NOT a fallback to the other
+    // driver: a silent guess would hide a wrong setting, and the app shows the operator
+    // exactly this (TLV 0x35: selection kept, no chip in use, "found" bit clear). Auto
+    // already tried both. imu_ stays null, so nothing talks to an absent chip later.
+    GB_LOGE(kTag, "%s: no IMU answered; IMU disabled", selectionName(bootSelection_));
     return false;
   }
+  if (bootSelection_ == ImuSelection::Auto) GB_LOGI(kTag, "detected %s", chipName(activeChip_));
 
   // Front-end first (range + rate + anti-alias), then the pipeline settings that
   // depend on it (the AHRS overrange threshold).

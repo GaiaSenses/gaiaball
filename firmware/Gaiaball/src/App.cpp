@@ -63,9 +63,10 @@ void App::begin() {
 
   if (!imu_.begin(store_)) GB_LOGE(kTag, "IMU not available");
   // The one writer of the read-only imuDetected register (TLV 0x35): what was selected
-  // at boot plus whether the sensor actually answered, which is how the app tells "no
-  // IMU configured" apart from "configured chip missing".
-  ble_.setImuStatus(imuStatusByte(imu_.bootChip(), imu_.imuOk(), imu_.magFound()));
+  // at boot, the chip actually driven (what auto-detection found) and whether it came up,
+  // which is how the app tells "IMU off" from "chip missing" and names the chip in use.
+  ble_.setImuStatus(imuStatusByte(imu_.bootSelection(), imu_.activeChip(), imu_.imuOk(),
+                                  imu_.magFound()));
 
   pot_.begin(cfg);
   threshold_.store(pot_.thresholdDbfs());

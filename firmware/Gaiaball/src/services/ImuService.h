@@ -12,6 +12,7 @@
 #include "../logic/GaiaConfig.h"
 #include "../logic/GyroBias.h"
 #include "../logic/ImuFrontEnd.h"
+#include "../logic/ImuSelection.h"
 #include "../logic/MagAxisRemap.h"
 #include "../logic/MagCalibration.h"
 #include "../logic/QuatMath.h"
@@ -114,19 +115,24 @@ class ImuService {
   // A capture left running would stream for ever; the config-app needs ~30 s.
   static constexpr uint32_t kMagCaptureMaxMs = 180000;
 
-  // Reads cfg.imuChip ONCE, points imu_ at that driver, then I2C init + up to 10
-  // begin() attempts (500 ms apart). Blocking; call from setup(). Returns imuOk.
-  // ImuChip::None (a factory-fresh ball) never touches I2C and is NOT an error:
-  // BLE, audio and CO2 must come up normally with the IMU simply off. On any failure
-  // the service stays usable: the queue exists, startTask() creates an idling task,
-  // the rest of the firmware runs.
+  // Reads cfg.imuChip ONCE, then I2C init + up to 10 attempts (500 ms apart), each
+  // trying the drivers of imuProbePlan() in order; imu_ points at the first that comes
+  // up. Auto (the factory default) tries the MPU family, then the ICM-20948; a manual
+  // choice tries only its own chip, never the other. Blocking; call from setup().
+  // Returns imuOk. Off never touches I2C and is NOT an error: BLE, audio and CO2 must
+  // come up normally with the IMU simply off. On any failure the service stays usable:
+  // the queue exists, startTask() creates an idling task, the rest of the firmware runs.
   bool begin(ConfigStore &store);
   void startTask();
 
-  // The selection in force since boot. A configuration change only takes effect on the
-  // next boot, by design: the app warns the operator and offers a reboot. Feeds
-  // imuStatusByte() together with imuOk(), i.e. the read-only TLV 0x35.
-  ImuChip bootChip() const { return bootChip_; }
+  // The selection in force since boot (Auto included). A configuration change only takes
+  // effect on the next boot, by design: the app warns the operator and offers a reboot.
+  // Feeds imuStatusByte() together with activeChip() and imuOk(), i.e. the read-only
+  // TLV 0x35.
+  ImuSelection bootSelection() const { return bootSelection_; }
+  // The chip whose driver came up at boot: what Auto found, or the manual choice when it
+  // answered. None when nothing did (or the IMU is off).
+  ImuChip activeChip() const { return activeChip_; }
 
   QueueHandle_t sampleQueue() const { return queue_; }
   QueueHandle_t magQueue() const { return magQueue_; }
@@ -190,7 +196,8 @@ class ImuService {
   Mpu9250 mpu_;
   Icm20948 icm_;
   ImuDriver *imu_ = nullptr;
-  ImuChip bootChip_ = ImuChip::None;
+  ImuSelection bootSelection_ = ImuSelection::Off;
+  ImuChip activeChip_ = ImuChip::None;
   Ahrs ahrs_;
   GyroBiasTracker gyroBias_;
   QuatSmoother smoother_;
