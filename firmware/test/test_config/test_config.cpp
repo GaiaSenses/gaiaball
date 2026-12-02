@@ -511,18 +511,46 @@ void test_probe_plan_manual_choice_tries_only_that_chip(void) {
   TEST_ASSERT_EQUAL_UINT8(0, imuProbePlan(ImuSelection::Off).count);  // bus untouched
 }
 
-void test_imu_chip_saved_as_unconfigured_before_v9_becomes_auto(void) {
-  // Up to schema 8, 0 was "not configured": the factory default of that time, never a
-  // choice. Auto is the factory default now, so it takes that place.
+void test_any_imu_choice_saved_before_v9_becomes_auto(void) {
+  // Every ball that receives this firmware re-detects its IMU on the first boot,
+  // whatever it had saved: "not configured" (0) and a manual chip (1, 2) alike.
   TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 8));
-  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 7));
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(1, 8));
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(2, 8));
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(1, 7));
   TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(0, 0));  // no "ver" key at all
-  // A chip someone picked stays picked.
-  TEST_ASSERT_EQUAL_UINT8(1, migrateImuChip(1, 8));
-  TEST_ASSERT_EQUAL_UINT8(2, migrateImuChip(2, 8));
-  // From schema 9 on, 0 is an explicit "off" and stays off.
-  TEST_ASSERT_EQUAL_UINT8(0, migrateImuChip(0, kImuAutoSchema));
   TEST_ASSERT_EQUAL_UINT8(9, kImuAutoSchema);
+}
+
+void test_imu_choice_saved_from_v9_on_is_kept(void) {
+  // Saved by this firmware: an explicit off, a chip (picked or detected) or auto stay.
+  TEST_ASSERT_EQUAL_UINT8(0, migrateImuChip(0, kImuAutoSchema));
+  TEST_ASSERT_EQUAL_UINT8(1, migrateImuChip(1, kImuAutoSchema));
+  TEST_ASSERT_EQUAL_UINT8(2, migrateImuChip(2, kImuAutoSchema));
+  TEST_ASSERT_EQUAL_UINT8(3, migrateImuChip(3, kImuAutoSchema));
+}
+
+void test_auto_saves_the_chip_it_found(void) {
+  // After a boot in auto, the chip found becomes the stored choice (TLV 0x34), so the
+  // next boots drive it directly. Nothing found: nothing to save, auto stays.
+  uint8_t chip = 0xFF;
+  TEST_ASSERT_TRUE(detectedImuToSave(ImuSelection::Auto, ImuChip::Icm20948, chip));
+  TEST_ASSERT_EQUAL_UINT8(1, chip);
+  TEST_ASSERT_TRUE(detectedImuToSave(ImuSelection::Auto, ImuChip::Mpu9250, chip));
+  TEST_ASSERT_EQUAL_UINT8(2, chip);
+  chip = 0xFF;
+  TEST_ASSERT_FALSE(detectedImuToSave(ImuSelection::Auto, ImuChip::None, chip));
+  TEST_ASSERT_EQUAL_UINT8(0xFF, chip);  // untouched
+  // A manual choice or off is already what is stored: nothing to save.
+  TEST_ASSERT_FALSE(detectedImuToSave(ImuSelection::Icm20948, ImuChip::Icm20948, chip));
+  TEST_ASSERT_FALSE(detectedImuToSave(ImuSelection::Mpu9250, ImuChip::Mpu9250, chip));
+  TEST_ASSERT_FALSE(detectedImuToSave(ImuSelection::Off, ImuChip::None, chip));
+  // The value to save is a valid 0x34 write.
+  GaiaConfig c;
+  TEST_ASSERT_TRUE(detectedImuToSave(ImuSelection::Auto, ImuChip::Mpu9250, chip));
+  const uint8_t rec[] = {0x34, 1, chip};
+  TEST_ASSERT_TRUE(tlvApply(c, rec, sizeof rec));
+  TEST_ASSERT_EQUAL_UINT8(2, c.imuChip);
 }
 
 void test_imu_chip_out_of_range_rejects_whole_write(void) {
@@ -1196,7 +1224,9 @@ int main(int, char **) {
   RUN_TEST(test_imu_selection_from_stored_byte);
   RUN_TEST(test_probe_plan_auto_tries_the_mpu_family_first);
   RUN_TEST(test_probe_plan_manual_choice_tries_only_that_chip);
-  RUN_TEST(test_imu_chip_saved_as_unconfigured_before_v9_becomes_auto);
+  RUN_TEST(test_any_imu_choice_saved_before_v9_becomes_auto);
+  RUN_TEST(test_imu_choice_saved_from_v9_on_is_kept);
+  RUN_TEST(test_auto_saves_the_chip_it_found);
   RUN_TEST(test_imu_chip_out_of_range_rejects_whole_write);
   RUN_TEST(test_mag_axis_remap_out_of_range_rejects_whole_write);
   RUN_TEST(test_imu_registers_accept_boundaries);

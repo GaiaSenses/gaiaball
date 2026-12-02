@@ -64,12 +64,14 @@ not be used).
    reads `WHO_AM_I` at `0x75` first (`0x70`/`0x71`/`0x73` = MPU family; a read-only
    probe, and the ICM-20948 answers `0x48` there), then selects bank 0 and reads
    `0x00` (`0xEA` = ICM-20948). The read-only probe goes first because the ICM probe
-   writes `REG_BANK_SEL` (`0x7F`), a register the MPU does not have. The operator can
-   still force one chip (1 = ICM-20948, 2 = GY-91; then only that chip is probed) or
-   turn the IMU off (0) in the config-app. The chip found is reported in `imuDetected`
-   (TLV `0x35`, bits 4-5). Changing the selection takes effect after a reboot.
-   Until 2026-12-02 there was no detection: `0` meant "unconfigured" and was the
-   factory default; a config saved that way loads as automatic (NVS schema 9). Wiring is the same I2C-only
+   writes `REG_BANK_SEL` (`0x7F`), a register the MPU does not have. The chip found is
+   saved as the choice (`imuChip` 1 or 2), so detection runs once, and is reported in
+   `imuDetected` (TLV `0x35`, bits 4-5) on that boot. The operator can still force one
+   chip (1 = ICM-20948, 2 = GY-91; then only that chip is probed), pick automatic again
+   (re-detect at the next boot), or turn the IMU off (0) in the config-app. Changing the
+   selection takes effect after a reboot. Until 2026-12-02 there was no detection: `0`
+   meant "unconfigured" and was the factory default. Any value saved before NVS
+   schema 9 loads as automatic, so every ball re-detects once after the update. Wiring is the same I2C-only
    arrangement for both (NCS unconnected, SCL/SDA on 22/21, AD0/SDO low -> 0x68); the
    magnetometer sits at 0x0C on both (pass-through / bypass).
 

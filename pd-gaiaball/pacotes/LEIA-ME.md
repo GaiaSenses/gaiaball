@@ -179,9 +179,10 @@ pasta `Documentos/Pd/externals`, quando o Pd a mostra nessa lista.
 3. **Abra a config-app no Chrome ou no Edge**: <https://gaiasenses.github.io/gaiaball/>. No
    painel **Conexão**, clique em **Conectar** e escolha a sua bola (o nome de fábrica é
    `Globo_1`).
-4. **Confira o sensor de movimento.** A bola descobre sozinha, ao ligar, qual sensor de
-   movimento tem dentro: no alto do painel **Configuração** deve aparecer **"IMU em uso:
-   …, detectado automaticamente"**. Sem ele só chega o CO₂. Se aparecer outra coisa, veja o
+4. **Confira o sensor de movimento.** A bola descobre sozinha qual sensor de movimento tem
+   dentro e grava o modelo: no alto do painel **Configuração** deve aparecer **"IMU em uso:
+   ICM-20948"** (ou GY-91), às vezes seguido de "detectado automaticamente". Sem ele só
+   chega o CO₂. Se aparecer "nenhum IMU detectado" ou "desligado", veja o
    [tutorial, passo 5](gaiaball/TUTORIAL.html#passo-5-confira-o-sensor-de-movimento).
 5. **Na primeira vez, o Chrome pergunta** se o site pode acessar **Apps neste
    dispositivo**: clique em **Permitir**. É o que deixa a página conversar com o Pd. A

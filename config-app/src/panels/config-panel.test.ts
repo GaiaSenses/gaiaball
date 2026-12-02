@@ -137,8 +137,13 @@ describe('reboot banner', () => {
   });
   it('treats automático like any other choice', () => {
     expect(imuRebootPending(3, 3, 0x1F)).toBe(false); // booted in auto, still auto
-    expect(imuRebootPending(1, 3, 0x1F)).toBe(true); // auto at boot, ICM forced now
     expect(imuRebootPending(3, 0, undefined)).toBe(true); // was off, now auto
+  });
+  it('no reboot is pending when the ball saved the chip automático found', () => {
+    expect(imuRebootPending(1, 1, 0x1F)).toBe(false); // auto at boot found ICM and saved 1
+    expect(imuRebootPending(2, 2, 0x27)).toBe(false);
+    expect(imuRebootPending(2, 1, 0x1F)).toBe(true); // found ICM, GY-91 forced now
+    expect(imuRebootPending(1, 3, 0x03)).toBe(true); // auto found nothing, ICM forced now
   });
 });
 
@@ -159,6 +164,7 @@ describe('IMU choice', () => {
     ]);
     expect(f.info).toMatch(/automático/i);
     expect(f.info).toMatch(/padrão de fábrica/);
+    expect(f.info).toMatch(/grava o chip encontrado/);
     expect(f.info).not.toMatch(/não adivinha|não configurado/);
   });
 });
@@ -173,7 +179,10 @@ describe('IMU status line', () => {
     [0x03, 3, 'automático: nenhum IMU encontrado'],
     [0x13, 3, 'automático: ICM-20948 encontrado, mas não iniciou'],
     [0x15, 1, 'ICM-20948 ok'], // bits 4-5 (chip in use) set by the current firmware
-    [0x1F, 1, 'trocado, aguardando reinício'], // auto at boot, ICM forced now
+    [0x1F, 1, 'automático: ICM-20948 ok'], // auto found ICM and saved it as the choice
+    [0x27, 2, 'automático: GY-91 (MPU-9250 ou MPU-6500) ok'],
+    [0x1F, 2, 'trocado, aguardando reinício'], // auto found ICM, GY-91 forced now
+    [0x03, 1, 'trocado, aguardando reinício'], // auto found nothing, ICM forced now
     [0x0E, 2, 'GY-91 (MPU-9250 ou MPU-6500) ok'],
     [0x0D, 1, 'ICM-20948 ok'],
     [0x05, 1, 'ICM-20948 ok'], // magnetometer bit (3) is no longer reported on
