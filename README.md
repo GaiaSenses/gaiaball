@@ -38,12 +38,17 @@ The full netlist cross-check against the KiCAD board design lives in
   magnetometer mode, but the config-app no longer offers it). A gyro-bias tracker adapts only while the
   ball rests, so a stationary globe stays stationary. Mounting calibration and a
   "zero orientation" command align the physical ball with the virtual one.
-- **Blow and breath detection.** The mics are band-passed (configurable HP/LP biquads,
-  default 10–200 Hz) before the detector. The **breath detector** is selectable:
+- **Blow and breath detection.** The mics are band-passed (configurable HP/LP, 6–48 dB/oct
+  each, default 10–200 Hz at 12 dB/oct, flat) before the detector. The **breath detector** is selectable:
   *absolute* (a fixed line) or *adaptive* (the level must rise above a slow baseline),
   measuring RMS or peak. Its sensitivity comes from the potentiometer (−60…0 dBFS) or
   from a fixed dBFS value, and it re-arms once the level falls a whole number of dB
-  below the line (TLVs `0x2B`–`0x2E`). A recognized breath sets the **breath bit** (flags
+  below the line (TLVs `0x2B`–`0x2E`). Three discriminators tell a breath from other loud
+  low sound (TLVs `0x3A`–`0x3F`, `0x42`, `0x43`, each with an off value): the **coherence** of
+  the two microphones must be low (turbulence differs at each port, a far sound does not), the
+  sound must last a **minimum duration** (not a knock or a syllable), and the ball must be held
+  **still** (the IMU's net rotation, hand tremor averaged out: artists blow only on a still
+  ball, turning it is navigating). A recognized breath sets the **breath bit** (flags
   bit 4) of the next orientation packet, and a detected blow also triggers a "virtual
   CO₂" pulse that the site turns into a composition. The raw (unfiltered) audio is also
   available as an **opt-in** stream (TLV `0x1F`, off by default), decimated to 2 kHz,
@@ -146,7 +151,7 @@ read the configuration, and follow the bench script in
 
 The GaiaSenses site, the config-app and the Pd object `[gaiaball]` support **only the current
 firmware** (this repository's `main`): IMU packet v2, 23-byte NavPacket with `anchorSeq`,
-the navigation characteristic `…0006`, the read-only records `0x35`/`0x37`/`0x38` and the
+the navigation characteristic `…0006`, the read-only records `0x35`/`0x37`/`0x44` and the
 commands `0x17` and `0x18`. There is no compatibility path for older firmware: flash
 every ball with the current firmware before using it with the site.
 
@@ -157,7 +162,7 @@ arrive in mg (1 g = 1000; the table is in `Gaiasenses-web/docs/musico/README.md`
 
 | Suite | Where | Command |
 |---|---|---|
-| Firmware logic (packets, TLV, fusion, filters, SC8 framing, DSP, version record `0x38`, `GB?VER` serial query) | `firmware/test/` | `pio test -d firmware -e native` |
+| Firmware logic (packets, TLV, fusion, filters, SC8 framing, DSP, version record `0x44`, `GB?VER` serial query) | `firmware/test/` | `pio test -d firmware -e native` |
 | Firmware release scripts (version resolution, next `firmware-v*` tag, `manifest.json`) | `firmware/scripts/` | `cd firmware/scripts && python3 -m unittest discover -v` |
 | Config-app (decoders, FFT, Euler convention, presets, firmware version check and USB update flow) | `config-app/src/**/*.test.ts` | `cd config-app && npm test` |
 | Config-app build and smoke test | `config-app/e2e-smoke.mjs` | `cd config-app && npm run build && node e2e-smoke.mjs` |

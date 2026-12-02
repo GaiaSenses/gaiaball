@@ -1,5 +1,5 @@
 // Semver 2.0.0 without build metadata (research R10): parsing and precedence (§11).
-// Version strings are 5-31 characters, so they fit TLV 0x38 and the serial reply.
+// Version strings are 5-31 characters, so they fit TLV 0x44 and the serial reply.
 
 export interface Semver {
   major: number;

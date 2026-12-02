@@ -32,6 +32,19 @@ export const TLV = {
   audioHpQX100: 0x18,
   audioLpHz: 0x19,
   audioLpQX100: 0x1a,
+  audioHpSlopeDbOct: 0x38, // 6, 12, 18, 24, 36 or 48 dB/octave (any other value fails the whole write)
+  audioLpSlopeDbOct: 0x39,
+  // Breath discriminators (firmware v10): coherence limit x100 (100 = off), mic spacing in
+  // 0.1 mm, minimum duration ms (0 = off), breath only with the ball still (0/1) and what
+  // "still" means (net angular speed, acceleration, hold, tremor-averaging window).
+  breathCoherenceMaxX100: 0x3a,
+  micSpacingMmX10: 0x3b,
+  breathMinDurationMs: 0x3c,
+  breathStillOnly: 0x3d,
+  stillMaxDps: 0x3e,
+  stillMaxAccelMg: 0x3f,
+  stillHoldMs: 0x42,
+  stillWindowMs: 0x43,
   potEmaAlphaX1000: 0x1b,
   co2Enabled: 0x20,
   // 0x21 is reserved (was co2ChecksumVariant; the SC8-CO2-5K frame format is fixed).
@@ -50,7 +63,7 @@ export const TLV = {
   imuChip: 0x34, // 0 = off, 1 = ICM-20948, 2 = GY-91 (MPU-9250, or MPU-6500: no mag), 3 = automatic (default: detect at boot, then save the chip found); takes effect after a reboot
   imuDetected: 0x35, // READ-ONLY (never write it: the whole write fails). bits 0-1 = selection at boot, bit 2 = sensor found, bits 4-5 = chip in use
   unlockState: 0x37, // READ-ONLY, like 0x35: 0 locked / 1 unlocked / 2 locked out (5 wrong PINs, 30 s), for the READING connection
-  firmwareVersion: 0x38, // READ-ONLY, like 0x35: ASCII semver (5-31 bytes) after the registers; absent = older firmware
+  firmwareVersion: 0x44, // READ-ONLY, like 0x35 (not 0x38: that is audioHpSlopeDbOct): ASCII semver (5-31 bytes) after the registers; absent = older firmware
   magAxisRemap: 0x36, // 0..23, index into the fixed table of magnetometer axis mappings (default 8 = +Y +X -Z)
   // 0x33 is reserved (was statusLedPin; removed with the legacy LED command).
   bleName: 0x40,
@@ -117,6 +130,16 @@ const SPECS: Record<number, Spec> = {
   [TLV.audioHpQX100]: U16,
   [TLV.audioLpHz]: U16,
   [TLV.audioLpQX100]: U16,
+  [TLV.audioHpSlopeDbOct]: U8,
+  [TLV.audioLpSlopeDbOct]: U8,
+  [TLV.breathCoherenceMaxX100]: U8,
+  [TLV.micSpacingMmX10]: U16,
+  [TLV.breathMinDurationMs]: U16,
+  [TLV.breathStillOnly]: U8,
+  [TLV.stillMaxDps]: U16,
+  [TLV.stillMaxAccelMg]: U16,
+  [TLV.stillHoldMs]: U16,
+  [TLV.stillWindowMs]: U16,
   [TLV.potEmaAlphaX1000]: U16,
   [TLV.co2EmaAlphaX1000]: U16,
   [TLV.co2TriggerPpm]: U16,
@@ -204,7 +227,7 @@ export function decodeTlv(dv: DataView): Map<number, DataView> {
 }
 
 /**
- * The firmware version from a config read (TLV 0x38), as text: "1.0.3", "1.0.0-dev"... Null when
+ * The firmware version from a config read (TLV 0x44), as text: "1.0.3", "1.0.0-dev"... Null when
  * the record is absent (firmware older than it) or is not printable ASCII. The text is not
  * validated as semver here: compareVersions() reports an unparseable one as unknown.
  */

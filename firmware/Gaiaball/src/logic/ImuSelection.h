@@ -48,12 +48,13 @@ inline bool detectedImuToSave(ImuSelection bootSelection, ImuChip active, uint8_
 }
 
 // First NVS schema (ConfigStore "ver") written by firmware that knows auto-detection.
-constexpr uint8_t kImuAutoSchema = 9;
+// 9 and 10 are the band-pass and breath-discriminator schemas, which came first.
+constexpr uint8_t kImuAutoSchema = 11;
 
 // A ball that receives this firmware re-detects its IMU on the first boot, whatever it
 // had saved before (0 "not configured", or a chip picked by hand): every value stored
 // under an older schema loads as Auto, and detectedImuToSave() then stores the chip
-// found. Values saved from schema 9 on (off, a chip, auto) are kept.
+// found. Values saved from schema 11 on (off, a chip, auto) are kept.
 inline uint8_t migrateImuChip(uint8_t stored, uint8_t storedSchema) {
   return storedSchema < kImuAutoSchema ? static_cast<uint8_t>(ImuSelection::Auto) : stored;
 }

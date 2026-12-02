@@ -266,7 +266,7 @@ describe('firmware version over BLE', () => {
     expect(fwText()).toContain('Para atualizar, conecte a gaiaball pelo cabo USB.');
   });
 
-  it('renders unknown when the config read has no 0x38', async () => {
+  it('renders unknown when the config read has no 0x44', async () => {
     configWithVersion(null);
     await flush();
     expect(fwText()).toContain('Firmware instalado: versão desconhecida (anterior ao suporte a versões) · Mais recente: 1.0.1.');

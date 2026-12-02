@@ -389,6 +389,8 @@ void ImuService::processSample(uint32_t tUs) {
   ImuSample s;
   s.tUs = tUs;
   filterAccel(accRaw, s.acc);
+  for (int i = 0; i < 3; i++) s.gyroDps[i] = gDps[i];
+  s.accelG = sqrtf(accelG[0] * accelG[0] + accelG[1] * accelG[1] + accelG[2] * accelG[2]);
   // nineAxis only when the fusion really used the magnetometer (update9 above), not merely
   // because Quat9 is selected: before the first reading it is still 6-axis.
   s.flags = nine && haveMag_ ? kImuNineAxis : 0;

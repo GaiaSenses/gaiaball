@@ -343,7 +343,7 @@ void BleService::onConfigRead(NimBLECharacteristic *chr, uint16_t connHandle) {
   const GateState lock = slot == kNoSlot ? GateState::Locked : gate_->state(slot, millis());
   size_t n = writeStatusRecords(buf, sizeof(buf), imuStatus_.load(), static_cast<uint8_t>(lock));
   n += store_->serializeTlv(buf + n, sizeof(buf) - n);
-  // Firmware version (0x38), the same for every connection, so after the registers.
+  // Firmware version (0x44), the same for every connection, so after the registers.
   const size_t v = writeVersionRecord(buf + n, sizeof(buf) - n, kFirmwareVersion);
   if (v == 0) {
     static bool warned = false;

@@ -71,7 +71,7 @@ not be used).
    (re-detect at the next boot), or turn the IMU off (0) in the config-app. Changing the
    selection takes effect after a reboot. Until 2026-12-02 there was no detection: `0`
    meant "unconfigured" and was the factory default. Any value saved before NVS
-   schema 9 loads as automatic, so every ball re-detects once after the update. Wiring is the same I2C-only
+   schema 11 loads as automatic, so every ball re-detects once after the update. Wiring is the same I2C-only
    arrangement for both (NCS unconnected, SCL/SDA on 22/21, AD0/SDO low -> 0x68); the
    magnetometer sits at 0x0C on both (pass-through / bypass).
 

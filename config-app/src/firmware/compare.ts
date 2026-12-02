@@ -5,7 +5,7 @@ import { compareSemver, parseSemver } from './semver';
 
 export interface InstalledVersion {
   transport: 'ble' | 'usb';
-  /** As reported (TLV 0x38 or the serial reply); null = not reported. */
+  /** As reported (TLV 0x44 or the serial reply); null = not reported. */
   version: string | null;
   /** PROTO from the serial reply; BLE leaves it null. */
   protocol: number | null;

@@ -12,7 +12,7 @@ namespace gaia {
 
 constexpr const char *kFirmwareVersion = GAIABALL_FW_VERSION;
 
-// 5-31 ASCII bytes: the shortest valid semver is "1.0.0", and 31 fits one TLV record (0x38) and
+// 5-31 ASCII bytes: the shortest valid semver is "1.0.0", and 31 fits one TLV record (0x44) and
 // the serial reply line.
 static_assert(sizeof(GAIABALL_FW_VERSION) - 1 >= 5 && sizeof(GAIABALL_FW_VERSION) - 1 <= 31,
               "GAIABALL_FW_VERSION must be 5-31 characters");

@@ -81,7 +81,14 @@ silently (it is a sealed sphere in an exhibition: auto-recovery beats a frozen b
   ImuPacket flags bit 4 and clears the latch (`exchange(false)`) at every notify slot
   (also when nobody is subscribed, so a late subscriber never gets an old breath); a
   breath shorter than one notify interval still reaches the next packet. The effective
-  trigger level for the SensorsPacket is a third atomic.
+  trigger level for the SensorsPacket is a third atomic; the window's L/R coherence and the
+  discriminators' status bits (v10) are two more, read by `sendSensors`.
+- **App → Audio (stillness, v10)**: every IMU sample carries the bias-corrected angular
+  velocity vector and the raw accelerometer magnitude (`ImuSample::gyroDps[3]`, `accelG`, never
+  on the wire). `App::handleImuSample` feeds them, unthrottled, to its `StillnessDetector` (App
+  task only) and stores "moving" with `AudioService::setMoving()`, an `std::atomic<bool>` the
+  audio task reads on every detector update (with TLV 0x3D on, nothing fires while it is
+  set). `sendSensors` reads the detector's net speed directly: same task.
 - **Audio → App (envelope)**: the audio task publishes the pooled levels (RMS and
   peak per channel) into four `std::atomic<float>`; the App task snapshots them with
   `AudioService::levels()` and appends them to the ImuPacket it was already sending.
@@ -165,9 +172,9 @@ CORE 0 (PRO_CPU) - radio only              CORE 1 (APP_CPU) - acquisition + app 
 │                               │          │    (each sample stamped with zeroEpoch)     │
 │  RX config TLV → ConfigStore  │          ├─────────────────────────────────────────────┤
 │   (mutex) → dirty flag        │          │ audio task · prio 2 · blocks on i2s_read    │
-├───────────────────────────────┤          │  block DC-removal → mono → decimator 2 kHz  │
+├───────────────────────────────┤          │  DC blocker → mono → decimator 2 kHz        │
 │ BLE controller + radio ISRs   │          │  → chunk 48 ms ─▶ app (mux)                 │
-└───────────────────────────────┘          │  → HP/LP biquads → RMS/peak → breath detect │
+└───────────────────────────────┘          │  → HP/LP 6-48 dB/oct → RMS/peak → breath    │
         ▲        │                         ├─────────────────────────────────────────────┤
         │ notify │ commands                │ co2 task · prio 1 · 20 ms tick              │
         │        ▼                         │  drain RX → SC8 frame parse → EMA → ppm    │

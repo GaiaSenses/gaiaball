@@ -146,7 +146,7 @@ export function mountConnectionPanel(root: HTMLElement, client: GaiaballClient, 
 
 /**
  * The Firmware block (specs/002-firmware-ota-update, US2): the version the ball reports over BLE
- * (TLV 0x38) or USB ("GB?VER"), compared with the latest release. USB only reads the version and
+ * (TLV 0x44) or USB ("GB?VER"), compared with the latest release. USB only reads the version and
  * updates; everything else stays on BLE.
  */
 function mountFirmwareSection(
