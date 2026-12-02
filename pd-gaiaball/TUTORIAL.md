@@ -179,31 +179,36 @@ página.
 No painel **Conexão**, clique em **Conectar**. O Chrome mostra uma lista de aparelhos:
 escolha a sua bola (o nome de fábrica é `Globo_1`, mas pode ter sido trocado) e confirme.
 
-### Passo 5. Só na primeira vez: ligue o sensor de movimento
+### Passo 5. Confira o sensor de movimento
 
-**A bola sai de fábrica com o sensor de movimento (IMU) desligado, de propósito.** O mesmo
-programa da bola serve para dois modelos de sensor, e ele não adivinha qual está dentro da
-sua. Sem esse passo, só chegam ao Pd os dados de CO₂: nada de movimento, microfones, sopro
-ou globo.
+**A bola descobre sozinha, ao ligar, qual sensor de movimento (IMU) tem dentro.** O mesmo
+programa da bola serve para dois modelos de sensor, e o campo **IMU** já vem de fábrica em
+**automático**. Não precisa configurar nada: só confira. Sem o sensor, só chegam ao Pd os
+dados de CO₂: nada de movimento, microfones, sopro ou globo.
+
+- O jeito mais fácil é a linha no topo do painel **Configuração**, que deve dizer
+  "Valores lidos da bola às HH:MM:SS · IMU em uso: ICM-20948, detectado automaticamente"
+  (ou "GY-91 (MPU-9250 ou MPU-6500), detectado automaticamente").
+- Em **Configuração → Avançado → Métricas**, a linha **Estado do IMU** deve dizer
+  `automático: ICM-20948 ok` (ou `automático: GY-91 (MPU-9250 ou MPU-6500) ok`).
+
+Se a linha do topo disser **nenhum IMU detectado**, a bola não achou sensor nenhum ao
+ligar: desligue e ligue a bola de novo e, se continuar, confira com quem montou a bola. Se
+disser **desligado**, alguém desligou o sensor na configuração. Para voltar ao automático
+(ou escolher o modelo à mão, se a detecção errar):
 
 1. Ainda no painel **Conexão**, digite o **PIN** e clique em **Desbloquear**. O PIN é uma
    senha de 4 números que protege as configurações da bola; o de fábrica é `1234`. A
    config-app mostra a resposta da bola: **Desbloqueada** (pode seguir) ou **PIN
    incorreto**. O desbloqueio vale até desconectar: se a bola reiniciar, desbloqueie de novo.
 2. No painel **Configuração**, aba **Básico**, campo **IMU** (no grupo *Aquisição*),
-   escolha o modelo do sensor. Na bola atual do projeto é o **ICM-20948**. Na dúvida,
-   pergunte a quem montou a bola.
+   escolha **automático** (ou o modelo do sensor; na dúvida, pergunte a quem montou a bola).
 3. Clique em **Aplicar**. A config-app envia, confere e grava na bola ("Aplicado,
    verificado e salvo no dispositivo"). Aparece o aviso *"A troca de IMU só vale depois de
    reiniciar a bola."*
 4. Clique em **Reiniciar agora** e confirme. A conexão cai; isso é normal.
-5. Com a bola parada na superfície, clique em **Conectar** de novo.
-6. Para conferir: o jeito mais fácil é a linha no topo do painel **Configuração**, que
-   deve dizer "Valores lidos da bola às HH:MM:SS · IMU em uso: ICM-20948". Em
-   **Configuração → Avançado → Métricas**, a linha **Estado do IMU** deve dizer
-   `ICM-20948 ok`. Se disser `selecionado, não encontrado` (ou a linha do topo mostrar
-   "(não encontrado)"), o modelo escolhido não é o da sua bola: volte ao item 2 e escolha
-   o outro.
+5. Com a bola parada na superfície, clique em **Conectar** de novo e confira a linha do
+   topo outra vez.
 
 A escolha fica gravada na bola: você não precisa repetir isto.
 
@@ -454,7 +459,7 @@ cai pela metade. Com o microfone saturando, o RMS pode passar um pouco de 0 (at�
 
 **Quando chega.** Junto com cada pacote de movimento (50 vezes por segundo), desde que os
 microfones tenham funcionado ao ligar a bola. Como viajam no pacote de movimento, também
-precisam do sensor de movimento ligado ([seção 4, passo 5](#passo-5-só-na-primeira-vez-ligue-o-sensor-de-movimento)).
+precisam do sensor de movimento funcionando ([seção 4, passo 5](#passo-5-confira-o-sensor-de-movimento)).
 Desligar o "Detector de sopro" na config-app não para esses dois canais.
 
 **Ideia musical.** Um "seguidor de envelope": quanto mais forte o sopro ou a voz perto da
@@ -862,11 +867,12 @@ travou). Quando os pacotes voltam, chega `connected 1` sozinho.
 
 ### Só chegam `gaia.co2` e `gaia.co2.trigger`, e o `rate` fica perto de 2
 
-**O sensor de movimento (IMU) está desligado**, como vem de fábrica. Sem ele, a bola não
-manda movimento, microfones, sopro nem globo; só o CO₂ (uma vez por segundo) e um pacote
-vazio de navegação (uma vez por segundo). Ligue o IMU como no
-[passo 5](#passo-5-só-na-primeira-vez-ligue-o-sensor-de-movimento). Se o **Estado do IMU**
-disser `selecionado, não encontrado`, o modelo escolhido não é o da bola.
+**O sensor de movimento (IMU) não está funcionando**: foi desligado na configuração, ou a
+bola não o encontrou ao ligar. Sem ele, a bola não manda movimento, microfones, sopro nem
+globo; só o CO₂ (uma vez por segundo) e um pacote vazio de navegação (uma vez por
+segundo). Confira o IMU como no [passo 5](#passo-5-confira-o-sensor-de-movimento). Se o
+**Estado do IMU** disser `selecionado, não encontrado`, o modelo escolhido à mão não é o
+da bola: volte ao **automático**.
 
 ### `gaia.lat`, `gaia.lon`, `gaia.speed`, `gaia.bearing` e `gaia.settled` não chegam
 

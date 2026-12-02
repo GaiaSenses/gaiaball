@@ -2,6 +2,14 @@
 
 Data: 2026-11-12 · Branch de destino: `feature/firmware-v2`
 
+> **Atualização 2026-12-02: a decisão de não autodetectar foi revista.** A pedido do dono do
+> projeto, `imuChip` ganhou o valor `3` = **automático**, que passou a ser o padrão de fábrica:
+> no boot a bola lê o `WHO_AM_I` em `0x75` (família MPU, sondagem só de leitura) e depois o
+> `0xEA` em `0x00` no banco 0 (ICM-20948). O chip encontrado vai nos bits 4–5 do `0x35`. As
+> escolhas manuais continuam (`1`, `2`, e agora procuram só o chip escolhido) e `0` passou a
+> ser "desligado". Um `0` salvo antes do schema 9 da NVS ("não configurado") carrega como
+> automático. O texto abaixo descreve o desenho original de 2026-11-12 e fica como registro.
+
 ## Contexto
 
 Em 2026-11-12 o firmware v2 foi gravado pela primeira vez no hardware real (o caminho de
