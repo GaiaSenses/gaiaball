@@ -145,7 +145,7 @@ describe('automatic read keeps edits, explicit read discards them', () => {
   it('shows the strip with the IMU in use and the time of the last read', () => {
     client.status(true);
     client.config();
-    expect(q('[data-el=strip]').textContent).toMatch(/^Valores lidos da bola às \d\d:\d\d:\d\d · IMU em uso: ICM-20948$/);
+    expect(q('[data-el=strip]').textContent).toMatch(/^Valores lidos da bola às \d\d:\d\d:\d\d · IMU em uso: ICM-20948, detectado automaticamente$/);
     client.status(false);
     expect(q('[data-el=strip]').textContent).toMatch(/^Desconectado — mostrando a última leitura \(\d\d:\d\d:\d\d\)$/);
   });
@@ -274,5 +274,21 @@ describe('Sensibilidade: one box, the knob shows inside it', () => {
     client.status(false);
     expect(input(SENS).disabled).toBe(true);
     expect(potBox().disabled).toBe(true);
+  });
+});
+
+describe('IMU automático', () => {
+  const dlpfLabels = (): string[] =>
+    [...q<HTMLSelectElement>(`[data-reg="${TLV.imuDlpfMode}"]`).options].map((o) => o.textContent!);
+
+  it('labels the DLPF with the cut-offs of the chip the ball detected', () => {
+    client.status(true);
+    client.config(); // demo ball: automático, ICM-20948 found (0x35 = 0x1F)
+    expect(dlpfLabels()).toContain('51,2 Hz');
+    const gy91 = demoConfigRegs();
+    gy91.set(TLV.imuDetected, new DataView(Uint8Array.of(0x27).buffer)); // automático, GY-91 found
+    client.config(gy91);
+    expect(dlpfLabels()).toContain('41 Hz');
+    expect(dlpfLabels()).not.toContain('51,2 Hz');
   });
 });

@@ -76,8 +76,8 @@ describe('config fields', () => {
     }
   });
 
-  it('FIELD_DEFAULTS has an entry for every new Field (factory ball: IMU off)', () => {
-    expect(FIELD_DEFAULTS.get(TLV.imuChip)).toBe(0);
+  it('FIELD_DEFAULTS has an entry for every new Field (factory ball: IMU detected at boot)', () => {
+    expect(FIELD_DEFAULTS.get(TLV.imuChip)).toBe(3);
     expect(FIELD_DEFAULTS.has(TLV.imuDetected)).toBe(false); // read-only, never a Field
     expect(CONFIG_FIELDS.some((f) => f.id === TLV.imuDetected)).toBe(false);
   });
@@ -114,6 +114,15 @@ describe('DLPF labels follow the chip', () => {
     expect(resolveOptions(f, new Map([[TLV.imuChip, 2]]))).toEqual(dlpfOptions(2));
     expect(f.info).not.toMatch(/do MPU-9250/);
   });
+  it('in automático the labels follow the chip the ball detected (0x35 bits 4-5)', () => {
+    const f = CONFIG_FIELDS.find((x) => x.id === TLV.imuDlpfMode)!;
+    const auto = (det?: number) => new Map<number, unknown>([[TLV.imuChip, 3], [TLV.imuDetected, det]]);
+    expect(resolveOptions(f, auto(0x1F))).toEqual(dlpfOptions(1)); // auto, ICM-20948 found
+    expect(resolveOptions(f, auto(0x27))).toEqual(dlpfOptions(2)); // auto, GY-91 found
+    expect(resolveOptions(f, auto(0x03))).toEqual(dlpfOptions(0)); // auto, nothing found
+    expect(resolveOptions(f, auto(undefined))).toEqual(dlpfOptions(0)); // not read yet
+    expect(resolveOptions(f, auto(0x15))).toEqual(dlpfOptions(1)); // still running a manual ICM
+  });
 });
 
 describe('reboot banner', () => {
@@ -126,6 +135,11 @@ describe('reboot banner', () => {
     expect(imuRebootPending(2, 2, 0x05)).toBe(true); // booted ICM, now GY-91
     expect(imuRebootPending(1, 1, 0x05)).toBe(false);
   });
+  it('treats automático like any other choice', () => {
+    expect(imuRebootPending(3, 3, 0x1F)).toBe(false); // booted in auto, still auto
+    expect(imuRebootPending(1, 3, 0x1F)).toBe(true); // auto at boot, ICM forced now
+    expect(imuRebootPending(3, 0, undefined)).toBe(true); // was off, now auto
+  });
 });
 
 describe('IMU choice', () => {
@@ -135,13 +149,31 @@ describe('IMU choice', () => {
   it('names both chips a GY-91 can carry and tells the operator to pick GY-91 for either', () => {
     const f = CONFIG_FIELDS.find((x) => x.id === TLV.imuChip)!;
     expect(f.options).toContainEqual([2, 'GY-91 (MPU-9250 ou MPU-6500)']);
-    expect(f.info).toMatch(/MPU-6500 no lugar do MPU-9250: escolha GY-91/);
+    expect(f.info).toMatch(/MPU-6500 no lugar do MPU-9250/);
+    expect(f.info).toMatch(/escolha GY-91/);
+  });
+  it('offers automático first (the factory default), the two chips, and desligado last', () => {
+    const f = CONFIG_FIELDS.find((x) => x.id === TLV.imuChip)!;
+    expect(f.options).toEqual([
+      [3, 'automático'], [1, 'ICM-20948'], [2, 'GY-91 (MPU-9250 ou MPU-6500)'], [0, 'desligado'],
+    ]);
+    expect(f.info).toMatch(/automático/i);
+    expect(f.info).toMatch(/padrão de fábrica/);
+    expect(f.info).not.toMatch(/não adivinha|não configurado/);
   });
 });
 
 describe('IMU status line', () => {
   it.each([
-    [undefined, 0, 'não configurado'],
+    [undefined, 0, 'desligado'],
+    [undefined, 3, 'automático'],
+    [0x00, 0, 'desligado'],
+    [0x1F, 3, 'automático: ICM-20948 ok'],
+    [0x27, 3, 'automático: GY-91 (MPU-9250 ou MPU-6500) ok'],
+    [0x03, 3, 'automático: nenhum IMU encontrado'],
+    [0x13, 3, 'automático: ICM-20948 encontrado, mas não iniciou'],
+    [0x15, 1, 'ICM-20948 ok'], // bits 4-5 (chip in use) set by the current firmware
+    [0x1F, 1, 'trocado, aguardando reinício'], // auto at boot, ICM forced now
     [0x0E, 2, 'GY-91 (MPU-9250 ou MPU-6500) ok'],
     [0x0D, 1, 'ICM-20948 ok'],
     [0x05, 1, 'ICM-20948 ok'], // magnetometer bit (3) is no longer reported on
@@ -452,10 +484,16 @@ describe('imuInUseName (status strip)', () => {
   });
   it('flags a chip that was not found, and an IMU that is off', () => {
     expect(imuInUseName(0x01, 1)).toBe('ICM-20948 (não encontrado)');
-    expect(imuInUseName(0x00, 0)).toBe('não configurado');
+    expect(imuInUseName(0x00, 0)).toBe('desligado');
+  });
+  it('names what automático found, or that it found nothing', () => {
+    expect(imuInUseName(0x1F, 3)).toBe('ICM-20948, detectado automaticamente');
+    expect(imuInUseName(0x27, 3)).toBe('GY-91 (MPU-9250 ou MPU-6500), detectado automaticamente');
+    expect(imuInUseName(0x03, 3)).toBe('nenhum IMU detectado');
   });
   it('without 0x35 says what the stored selection says', () => {
     expect(imuInUseName(undefined, 1)).toBe('ICM-20948 selecionado');
-    expect(imuInUseName(undefined, 0)).toBe('não configurado');
+    expect(imuInUseName(undefined, 0)).toBe('desligado');
+    expect(imuInUseName(undefined, 3)).toBe('automático');
   });
 });

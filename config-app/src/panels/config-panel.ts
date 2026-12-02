@@ -86,7 +86,22 @@ export const isPerBall = (f: Field): boolean =>
   f.id === TLV.pin || f.id === TLV.imuChip || f.id === TLV.navRef;
 
 /** Display names of the IMU choices (index = TLV 0x34 value). */
-const IMU_NAMES = ['não configurado', 'ICM-20948', 'GY-91 (MPU-9250 ou MPU-6500)'];
+const IMU_NAMES = ['desligado', 'ICM-20948', 'GY-91 (MPU-9250 ou MPU-6500)', 'automático'];
+/** TLV 0x34 value of "automático", the factory default: the ball probes the bus at boot. */
+const IMU_AUTO = 3;
+/** Chip actually driven since boot, from TLV 0x35 bits 4-5 (0 = none). */
+const chipInUse = (detected: number): number => (detected >> 4) & 0x03;
+
+/**
+ * Chip whose DLPF cut-offs the labels show: the selection, or, in automático, the chip the ball
+ * reports in use (0x35 bits 4-5), unknown (0) until a read brings it.
+ */
+export function dlpfChip(cfg: Map<number, unknown>): number {
+  const sel = Number(cfg.get(TLV.imuChip) ?? 0);
+  if (sel !== IMU_AUTO) return sel;
+  const det = cfg.get(TLV.imuDetected);
+  return typeof det === 'number' ? chipInUse(det) : 0;
+}
 
 /**
  * True while a reboot is needed for the IMU choice to take effect. The reference is the chip in
@@ -99,25 +114,39 @@ export function imuRebootPending(selected: number, readChip: number | undefined,
   return ref !== undefined && selected !== ref;
 }
 
-/** One-line IMU state from TLV 0x35 (bits 0-1 chip at boot, bit 2 found) and the live selection. */
+/**
+ * One-line IMU state from TLV 0x35 (bits 0-1 selection at boot, bit 2 found, bits 4-5 chip in
+ * use) and the live selection.
+ */
 export function imuStatusText(detected: number | undefined, selected: number): string {
-  if (detected === undefined) return selected === 0 ? 'não configurado' : `${IMU_NAMES[selected] ?? '?'} selecionado`;
-  const boot = detected & 0x03, found = (detected & 0x04) !== 0;
+  if (detected === undefined) {
+    if (selected === 0 || selected === IMU_AUTO) return IMU_NAMES[selected];
+    return `${IMU_NAMES[selected] ?? '?'} selecionado`;
+  }
+  const boot = detected & 0x03, found = (detected & 0x04) !== 0, chip = chipInUse(detected);
   if (boot !== selected) return 'trocado, aguardando reinício';
-  if (boot === 0) return 'não configurado';
+  if (boot === 0) return IMU_NAMES[0];
+  if (boot === IMU_AUTO) {
+    if (chip === 0) return 'automático: nenhum IMU encontrado';
+    return found ? `automático: ${IMU_NAMES[chip]} ok` : `automático: ${IMU_NAMES[chip]} encontrado, mas não iniciou`;
+  }
   if (!found) return `${IMU_NAMES[boot]} selecionado, não encontrado`;
   return `${IMU_NAMES[boot]} ok`;
 }
 
 /**
- * Name of the IMU actually running, for the status strip: the chip at boot (imuDetected bits
- * 0-1), with a note when it was not found. Without 0x35 it falls back to what imuStatusText says
- * for the stored selection ("não configurado" when none).
+ * Name of the IMU actually running, for the status strip: the selection at boot (imuDetected
+ * bits 0-1) or, in automático, the chip it found (bits 4-5), with a note when it was not found.
+ * Without 0x35 it falls back to what imuStatusText says for the stored selection.
  */
 export function imuInUseName(detected: number | undefined, selected: number): string {
   if (detected === undefined) return imuStatusText(undefined, selected);
   const boot = detected & 0x03;
   if (boot === 0) return imuStatusText(detected, boot);
+  if (boot === IMU_AUTO) {
+    const chip = chipInUse(detected);
+    return chip === 0 ? 'nenhum IMU detectado' : `${IMU_NAMES[chip]}, detectado automaticamente`;
+  }
   return (detected & 0x04) !== 0 ? IMU_NAMES[boot] : `${IMU_NAMES[boot]} (não encontrado)`;
 }
 
@@ -125,15 +154,16 @@ const isJoystick = (cfg: Map<number, unknown>): boolean => Number(cfg.get(TLV.na
 
 const GROUPS: Group[] = [
   { title: 'Aquisição', fields: [
-    { id: TLV.imuChip, label: 'IMU', kind: 'select', options: IMU_NAMES.map((name, i): [number, string] => [i, name]),
-      info: 'Qual chip de movimento está soldado nesta bola. O mesmo firmware serve aos dois (ICM-20948 ou GY-91), mas ele não adivinha: a bola sai de fábrica com o IMU DESLIGADO (“não configurado”) de propósito, para que ninguém dependa de um sensor que ninguém escolheu. Alguns GY-91 vêm com um MPU-6500 no lugar do MPU-9250: escolha GY-91 do mesmo jeito, que ele funciona igual com a orientação de 6 eixos que este app usa. Trocar o chip só vale depois de REINICIAR a bola (o barramento é inicializado uma vez, no boot). Sem unidade.' },
+    { id: TLV.imuChip, label: 'IMU', kind: 'select',
+      options: [IMU_AUTO, 1, 2, 0].map((i): [number, string] => [i, IMU_NAMES[i]]),
+      info: 'Qual chip de movimento está soldado nesta bola. O mesmo firmware serve aos dois (ICM-20948 ou GY-91). Em “automático”, o padrão de fábrica, a bola descobre sozinha no boot qual dos dois está ligado, e a linha “IMU em uso” mostra o que ela encontrou. Alguns GY-91 vêm com um MPU-6500 no lugar do MPU-9250: o automático reconhece os dois e, se for escolher à mão, escolha GY-91 do mesmo jeito, que ele funciona igual com a orientação de 6 eixos que este app usa. Escolha um chip à mão só se a detecção errar; nesse caso a bola procura apenas aquele chip. “Desligado” deixa a bola sem IMU (sem procurar nada no barramento). Trocar só vale depois de REINICIAR a bola (o barramento é inicializado uma vez, no boot). Sem unidade.' },
     { id: TLV.imuNotifyHz, label: 'Taxa (Hz)', kind: 'number', min: 10, max: 200,
       info: 'Quantas amostras de orientação a bola envia por segundo via BLE; também reconfigura a amostragem da IMU. Unidade: hertz (Hz), de 10 a 200.' },
     { id: TLV.gyroFsSel, label: 'Faixa do giroscópio', kind: 'select',
       options: [[0, '±250 °/s'], [1, '±500 °/s'], [2, '±1000 °/s'], [3, '±2000 °/s']],
       info: 'Fundo de escala do giroscópio. Mais estreito mede mais fino (±250 → 0,0076 °/s por bit; ±2000 → 0,061 °/s) e essa resolução é integrada direto na deriva da orientação. Estreito demais satura: uma bola girada na mão passa fácil de 500 °/s e a fusão precisa reiniciar. O giroscópio não vai no fio, então mudar a faixa não afeta nenhum cliente. Seleção, sem unidade.' },
     { id: TLV.imuDlpfMode, label: 'Filtro anti-serrilhamento (DLPF)', kind: 'select',
-      options: (cfg) => dlpfOptions(Number(cfg.get(TLV.imuChip) ?? 0)),
+      options: (cfg) => dlpfOptions(dlpfChip(cfg)),
       info: 'Passa-baixas interno do IMU (os cortes mostrados dependem do chip escolhido em “IMU”; no ICM-20948 o acelerômetro tem cortes ligeiramente diferentes, e os rótulos são os do giroscópio), aplicado ANTES da decimação para a taxa de saída. A decimação não faz média: o que passar acima da metade da taxa volta dobrado para dentro da banda (aliasing) e depois é indistinguível de movimento real — é assim que vibração entra como tremor lento. “Automático” escolhe o corte mais largo que ainda fica abaixo da metade da taxa (a 50 Hz → 20 Hz no MPU-9250 e 11,6 Hz no ICM-20948, cujos cortes ficam um índice acima do limite e por isso caem um índice mais estreito). O índice 7 (sem filtro útil) não é oferecido. Unidade: hertz (Hz).' },
   ] },
   { title: 'Fusão (AHRS)', fields: [
@@ -353,7 +383,7 @@ const tierOf = (f: Field): Tier => (BASIC_IDS.has(f.id) ? 'basico' : 'avancado')
  * on purpose — it is write-only, and showing one would suggest it had been read.
  */
 export const FIELD_DEFAULTS: ReadonlyMap<number, number | string> = new Map<number, number | string>([
-  [TLV.imuChip, 0],
+  [TLV.imuChip, IMU_AUTO],
   [TLV.imuNotifyHz, 50],
   [TLV.gyroFsSel, 2],
   [TLV.imuDlpfMode, 0],
@@ -894,9 +924,12 @@ export function mountConfigPanel(
     refreshPotBox();
   });
   /** Live form values by register id, for fields whose options depend on other fields. */
+  /** TLV 0x35 from the last read; has no Field because populate only keeps registers that do. */
+  let imuDetected: number | undefined;
   const formView = (): Map<number, unknown> => {
     const m = new Map<number, unknown>();
     for (const f of FIELDS) m.set(f.id, getValue(f));
+    m.set(TLV.imuDetected, imuDetected); // not a Field: lets automático label the DLPF of the chip found
     return m;
   };
   /** Relabel selects whose options are a function of the form (DLPF follows imuChip), keeping the value. */
@@ -910,8 +943,6 @@ export function mountConfigPanel(
       el.value = keep;
     }
   };
-  /** TLV 0x35 from the last read; has no Field because populate only keeps registers that do. */
-  let imuDetected: number | undefined;
   const imuBanner = q('[data-el=imu-reboot]');
   const refreshImuBanner = (): void => {
     const sel = getValue(byId(TLV.imuChip));
